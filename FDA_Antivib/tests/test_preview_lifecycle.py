@@ -19,10 +19,11 @@ class _FakeCamera:
 
 
 class _FakeQtInteractor(QWidget):
-    def __init__(self, parent=None, auto_update=True) -> None:
+    def __init__(self, parent=None, auto_update=True, *, multi_samples=None) -> None:
         super().__init__(parent)
         self.interactor = self
         self.auto_update = auto_update
+        self.multi_samples = multi_samples
         self.render_timer = _FakeTimer()
         self.camera = _FakeCamera()
         self.render_window = object()
@@ -52,6 +53,7 @@ def test_pyvista_preview_disables_timer_and_shutdown_is_idempotent(qtbot, monkey
     qtbot.addWidget(canvas)
 
     assert canvas.plotter.auto_update is False
+    assert canvas.plotter.multi_samples == 0
     canvas._render_if_visible()
     assert canvas.plotter.render_calls == 0
 

@@ -1,0 +1,3 @@
+# 保留随桌面程序分发的 MATLAB 内核原始字节。
+v8_3_1_bridgev2_peak.m -text whitespace=cr-at-eol
+v8_3_1_bridgev2_centroid.m -text whitespace=cr-at-eol

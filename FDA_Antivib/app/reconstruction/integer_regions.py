@@ -9,6 +9,7 @@ from typing import Final
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.ndimage import label as component_labels
 
 INVALID: Final = 0x7FFFFFF8
 BUCKET_COUNT: Final = 30
@@ -47,6 +48,35 @@ def connection_merit(
     return np.trunc(result)
 
 
+def _connect_without_turns(
+    values: NDArray[np.int64], eligible: NDArray[np.bool_],
+    merit: NDArray[np.float64], period: int,
+) -> ConnectionResult | None:
+    """邻接均无需整数修正时，连通分量与原厂桶遍历严格等价。"""
+    height,width = values.shape
+    # 四个独立方向覆盖8邻域；等于半周期仍会触发原路径的整数修正，不能加速。
+    for dy,dx in ((0,1),(1,-1),(1,0),(1,1)):
+        dst = (slice(0,height-dy),slice(max(0,-dx),min(width,width-dx)))
+        src = (slice(dy,height),slice(max(0,dx),min(width,width+dx)))
+        adjacent = eligible[dst] & eligible[src]
+        if np.any(adjacent & (np.abs(values[dst]-values[src]) >= period//2)):
+            return None
+    labels,count = component_labels(eligible,structure=np.ones((3,3),dtype=bool))
+    sizes = np.bincount(labels.ravel(),minlength=count+1)
+    # 原厂只从内部按行扫描种子，边界孤立分量不能输出；不足7点不占区域编号。
+    first = np.full(count+1,values.size,dtype=np.int64)
+    indices = np.arange(values.size,dtype=np.int64).reshape(values.shape)[1:-1,1:-1]
+    np.minimum.at(first,labels[1:-1,1:-1].ravel(),indices.ravel())
+    components = np.flatnonzero((sizes >= MIN_REGION)&(first < values.size))
+    components = components[components != 0]
+    components = components[np.argsort(first[components])]
+    mapping = np.full(count+1,-1,dtype=np.int64)
+    mapping[components] = np.arange(len(components))
+    output_labels = mapping[labels]
+    connected = np.where(output_labels >= 0,values,np.nan)
+    return ConnectionResult(connected,merit,output_labels)
+
+
 def connect_regions(
     values: NDArray[np.int64], valid: NDArray[np.bool_], *, period: int, noise_percent: float,
 ) -> ConnectionResult:
@@ -58,6 +88,9 @@ def connect_regions(
     merit = connection_merit(values, valid, period)
     cutoff = min(int(period * noise_percent / 100), 0x17FFF)
     eligible = valid & (merit < cutoff)
+    direct = _connect_without_turns(values,eligible,merit,period)
+    if direct is not None:
+        return direct
     quality = np.where(eligible, merit, 0).astype(np.int64)
     histogram = np.bincount(quality[eligible], minlength=cutoff)
     target = max(1, int(eligible.sum()) // BUCKET_COUNT)

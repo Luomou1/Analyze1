@@ -44,5 +44,7 @@ Type: dirifempty; Name: "{autoprograms}\数据分析"
 Type: files; Name: "{autodesktop}\数据分析.lnk"
 
 [Run]
+; 使用原登录用户登记当前安装路径，避免写到提权账户的显卡偏好。
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--configure-gpu"; Flags: runhidden waituntilterminated runasoriginaluser
 ; 在原用户进程内设置标志，避免安装器提权前后的环境隔离使设置失效。
 Filename: "{cmd}"; Parameters: "/D /S /C ""set ""PYINSTALLER_RESET_ENVIRONMENT=1"" && ""{app}\{#MyAppExeName}"""""; Description: "启动 {#MyAppName}"; Flags: nowait postinstall skipifsilent runhidden

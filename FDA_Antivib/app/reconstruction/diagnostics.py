@@ -4,7 +4,26 @@ from app.reconstruction.spectrum import phase_fit,prepare_signals
 
 
 def build_pixel_analysis(intensity_data,x,y,step_size,start_height=0.,maximum_scan_value=4095.,**options):
+    if options.get('analysis_method') == 'lg':
+        from app.reconstruction.lg_diagnostics import pixel_diagnostics
+        return pixel_diagnostics(np.asarray(intensity_data),x,y,options['gfda_result'])
+    if options.get('analysis_method') == 'high2g-new':
+        from app.reconstruction.high2g_new_diagnostics import pixel_high2g_new
+        return pixel_high2g_new(np.asarray(intensity_data),x,y,step_size,start_height,maximum_scan_value,
+            options.get('unwrap_method','exe'),options.get('window_size',3),options.get('high2g_new_config'))
+    if options.get('analysis_method') == 'high2g-64':
+        from app.reconstruction.high2g_64_diagnostics import pixel_high2g_64
+        return pixel_high2g_64(np.asarray(intensity_data),x,y,step_size,start_height,maximum_scan_value,
+            options.get('unwrap_method','exe'),options.get('window_size',3),options.get('high2g64_auto_band',True))
+    if options.get('analysis_method') == 'fda':
+        from app.reconstruction.fda_diagnostics import pixel_diagnostics
+        from app.reconstruction.fda_config import FdaConfig
+        return pixel_diagnostics(np.asarray(intensity_data),x,y,step_size,start_height,maximum_scan_value,
+            options.get('fda_config',FdaConfig()),options.get('peak_frames'),options.get('input_valid'))
     if options.get('gfda_result') is not None:
+        if options['gfda_result'].get('analysis_method') == 'gfda_1':
+            from app.reconstruction.gfda_1_diagnostics import pixel_diagnostics
+            return pixel_diagnostics(np.asarray(intensity_data),x,y,options['gfda_result'])
         from app.reconstruction.gfda_diagnostics import pixel_diagnostics
         return pixel_diagnostics(np.asarray(intensity_data),x,y,options['gfda_result'])
     raw=np.asarray(intensity_data[y,x],dtype=float);n=len(raw);bins=np.arange(2,n//2)

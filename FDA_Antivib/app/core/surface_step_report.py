@@ -1,17 +1,21 @@
 """台阶平台评价与单文件可追溯报告，不改变测高使用的共同高度数据。"""
+from __future__ import annotations
 from dataclasses import asdict, dataclass
 import json
 import hashlib
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
 from app.core.surface_analysis import StepAnalysisResult, StepMeasurement
 from app.core.surface_options import SurfaceAnalysisError, SurfaceOptions
 from app.core.surface_processing import surface_stats
+
+if TYPE_CHECKING:
+    from app.core.surface_three_regions import ThreeRegionReport
 
 Reference = Literal['zero', 'mean', 'plane']
 
@@ -75,28 +79,35 @@ def evaluate_regions(data: np.ndarray, measurement: StepMeasurement, reference: 
 
 def measurement_notes(options: SurfaceOptions | None) -> tuple[str, ...]:
     """说明当前处理对于台阶高度和粗糙度解释的影响。"""
-    notes = ['全域 Sa/Sq 相对处理后零基准，包含平台高度差；不等同于单平台粗糙度或完整 ISO 25178 评价。']
+    notes = ['全域 Sa/Sq 相对处理后零基准，包含平台高度。']
     if options is not None:
-        if options.remove not in ('None', 'Piston', 'Three Points'):
+        if options.remove not in ('None', 'Piston', 'Three Points', 'Three Regions'):
             notes.append('全域去形状可能改变平台高度差；测高请核对同层参考面。')
         if options.filter_mode != 'Off':
             notes.append('滤波可能改变台阶高度或混合边缘；纹理观察结果不能直接替代未滤波测高。')
-        if options.data_fill:
+        if options.remove == 'Three Regions':
+            notes.append('三区：仅用 A、B 实测点联合拟合参考面；C 计算带符号高度，补洞生成值不参与三区统计。')
+        if options.data_fill and options.remove != 'Three Regions':
             notes.append('补洞生成值参与统计；请避开跨台阶孔洞并检查原始有效域。')
     return tuple(notes)
 
 
-def export_step_report(path: str | Path, result: StepAnalysisResult, report: StepRegionReport | None) -> None:
+def export_step_report(path: str | Path, result: StepAnalysisResult, report: StepRegionReport | ThreeRegionReport | None) -> None:
     """NPZ 同时保存高度、掩码及 JSON 参数/区域快照，可用 allow_pickle=False 读取。"""
+    three_regions = result.options is not None and result.options.remove == 'Three Regions'
+    if three_regions and report is None:
+        raise SurfaceAnalysisError('三区测量尚未完成，请先选择参考区 A、B 和测量区 C。')
     metadata = {
         'format_version': 1, 'height_unit': 'nm', 'lateral_unit': 'um/pixel',
         'coordinate_convention': 'zero-based (x0,y0,x1,y1), exclusive upper bounds',
-        'reference_plane_coefficients': 'z=a*x+b*y+c; region-local pixels; nm',
+        'reference_plane_coefficients': ('measurement: z=a*x+b*y+c; global pixels; region statistics: region-local pixels; nm'
+                                          if three_regions else 'z=a*x+b*y+c; region-local pixels; nm'),
         'options': None if result.options is None else asdict(result.options),
         'points': result.points, 'three_point': result.three_point,
         'excluded_spikes': result.noise_count,
         'global_statistics': surface_stats(result.processed),
-        'processing_order': ['trim', 'spikes', 'min_area', 'filter', 'remove_form', 'data_fill', 'statistics'],
+        'processing_order': (['trim', 'spikes', 'min_area', 'filter', 'data_fill', 'reference_plane', 'statistics']
+                             if three_regions else ['trim', 'spikes', 'min_area', 'filter', 'remove_form', 'data_fill', 'statistics']),
         'original_sha256': hashlib.sha256(np.ascontiguousarray(result.original, dtype='<f8').tobytes()).hexdigest(),
         'matrix_hash_encoding': 'C-order little-endian float64; original_nm',
         'coefficient_convention': 'Fringe 1-based, unnormalized, y down' if result.options is not None and result.options.remove == 'Zernike Fringe' else result.options.remove if result.options is not None else 'unknown',

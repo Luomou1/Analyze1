@@ -1,0 +1,34 @@
+{
+  "name": "LG-JPR",
+  "version": "0.1",
+  "release_date": "2026-10-26",
+  "status": "research-prototype",
+  "joint_iteration_budget": 40,
+  "frames": "all original real frames",
+  "no_high2g_dependency": true,
+  "local_window_required": false,
+  "persistent_arrays": false,
+  "innovation_proven": false,
+  "files": {
+    "jpr_v01.py": "f871295cab509be1efa58d03918d89aee8a71532bf34e8bd2aa5af32aa12add7",
+    "lg_io.py": "a49782d6ca38e90a9d744436faf4b3bfbcc72f022866baf53dff87a89f91589c",
+    "evaluation_metrics.py": "2e439a98958d74716720df57c70765ca2421df6a4d65720c5298842f76d67e04",
+    "lg_metrics.py": "7f45dda564e239834ac0b4fce3a4f67148f47b334679c0f81a8cba81826f31a2",
+    "continuation/acquisition_pair/raw_global_compiled.py": "9933c27d2b67f4b7c4a80742a5ab154184ce766f8b8c6a366ae151661fb2a63a",
+    "continuation/acquisition_pair/raw_global_recovery.py": "48291d0466d39e5921ffcf6798c6321097a42d6cbfb60cdd21e9d6405a7f47c7",
+    "continuation/acquisition_pair/phase_error_diagnostics.py": "73c130e84a0bb8e751310954c79612b360af2f7d58b684eb47548d4aba5c8bf6",
+    "continuation/acquisition_pair/phase_direct_recovery.py": "3dcbc049521ef76bdf475fbaa3423b998d37a5cbd523ac4280f9f4643257785d",
+    "continuation/acquisition_pair/raw_joint_phase_refine.py": "29864703270b778beb075fd29c08e4e68080d08a34a4b64947567399bc83104a",
+    "continuation/acquisition_pair/raw_phase_branch.py": "469b90af9ee98feddf913e9cda655ba884ca3e82eac5f8f10de74eb8322dc3ec",
+    "continuation/acquisition_pair/raw_signal_qualification.py": "70d756270450ccbf5e1a579a4b4bbaaa9b283a3dee3513df3ad3b216eab5b73e"
+  },
+  "reference_environment": {
+    "python": "3.11.6",
+    "numpy": "2.4.6",
+    "scipy": "1.17.1",
+    "numba": "0.65.0",
+    "Pillow": "12.2.0"
+  },
+  "distribution": "desktop",
+  "upstream_manifest_sha256": "a594e784218d69b9653d42dbca47bae804303438a18bf9d7a1a96ed959b204fa"
+}

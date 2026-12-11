@@ -2,11 +2,13 @@
 
 用于白光扫描干涉数据重建、平面分析和台阶分析的 Windows 桌面程序。界面基于 PySide6，数值计算使用 NumPy/SciPy/FINUFFT，二维和三维显示使用 Matplotlib 与 PyVista。运行时不需要安装 MetroPro，也不调用原厂 EXE/DLL 计算。
 
-当前版本 **v0.1.5**。GFDA 已提供独立抗振计算、扫描坐标诊断和校正文件管理，但真实数据改善尚未达到验收要求；该功能应作为实验功能使用。项目不宣称完整复现原厂算法或取得计量精度认证。
+当前版本 **v0.1.6**。新增 V8.3.1 BridgeV2 峰值和重心两种重建模式，支持自动估计或手动设置公共 K0。GFDA 的抗振改善仍待实测验收，项目未取得计量精度认证。
 
 ## 下载与安装
 
-在 [GitHub Releases](https://github.com/Luomou1/Analyze1/releases/latest) 下载 `AnalysisProgram-0.1.5-setup.exe`，运行安装向导选择目录。支持 Windows 10 1809 及以上和 Windows 11 x64；安装包自带 Python 与运行依赖。程序名称和快捷方式为“分析程序”，桌面快捷方式可选。程序内的更新检查指向本仓库最新正式 Release。
+从 [v0.1.6 正式发布页](https://github.com/Luomou1/Analyze1/releases/tag/v0.1.6) 下载 `AnalysisProgram-0.1.6-setup.exe`。安装包适用于 Windows 10 1809 及以上和 Windows 11 x64，包含 Python 运行环境。安装时可选择目录，也可从程序内检查更新。
+
+**使用 BridgeV2 需要本机安装 MATLAB，并能在命令行运行 `matlab -batch`。** 打开“算法与运行”，在“重建算法”中选择峰值或重心。公共 K0 填 `0` 时自动计算，填正数时使用手动值，单位为 rad/μm。两版分别记住本次会话中的手动值。
 
 ## 从源码运行
 
@@ -16,7 +18,7 @@
 git clone https://github.com/Luomou1/Analyze1.git
 cd Analyze1
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e './FDA_Antivib[test]'
+.\.venv\Scripts\python.exe -m pip install -e './FDA_Antivib'
 cd FDA_Antivib
 ..\.venv\Scripts\python.exe main.py
 ```
@@ -39,7 +41,13 @@ cd FDA_Antivib
 | High | 独立相位偏差直方图、局部载频细化与区域残差处理。 |
 | High1G | 公共 K0 相位高度和整数级次选择，不执行区域连接；名称为本项目定义。 |
 | High 2G | 整数相位域区域连接，当前为单材料、无色散标定路径。 |
+| V8.3.1 BridgeV2 峰值 | 以有效像素的插值峰均值估计公共 K0，使用全部扫描帧。 |
+| V8.3.1 BridgeV2 重心 | 以扣除底噪后的连续主瓣功率重心估计公共 K0，使用全部扫描帧。 |
+| SF-V4 | 单轮 Mono12 数据估计共同复谱和扫描轨迹，逐像素输出全图高度。50 nm 扫描步长填 0.05 μm。 |
 | GFDA（实验） | 初始 FDA/High 2G、扫描运动估计、非均匀频谱与 High 2G 输出。 |
+| GFDA-Metro（实验） | Metro 局部 High2G 初始尺度、完整帧运动估计与联合非均匀重建；与现有 GFDA 并列。 |
+| ModelFit | Hilbert 初值、公共帧运动与逐像素模型重拟合；保留 Metro 本机适配约束。 |
+| originmodelfit（实验） | 独立原厂链对齐版本，固定 64 帧提取缓冲、独立模型窗口及公共 K0 尺度；绝对高度原点尚未认证。 |
 
 GFDA 需要足够空间条纹，当前只支持共同轴向正向扫描及相邻相位增量小于半周期的适用域。错误的名义步长不会自动校正；低调制度、饱和、秩亏或不可观测扫描可能报错。两组实测中 High 2G 的调平 Sq 约为 3.135/3.042 nm，当前 GFDA 约为 3.037/3.055 nm，尚不能认定有效改善。研究原型的结果、否决方案及后续验收条件见交接文档。
 
@@ -54,26 +62,25 @@ FDA_Antivib/
   app/pipeline/        输入、扫描范围、会话与导出
   app/reconstruction/  FDA、High、High1G、High 2G、GFDA
   app/plotting/        二维/三维绘图
-  tests/               数值、界面、输入输出与发布回归
+  spectra_f_v4/        桌面与研究入口共用的 SF-V4 数值实现
   docs/                设计记录和交接文档
   packaging/           PyInstaller 与 Inno Setup 配置
   scripts/             构建、发布和辅助脚本
 ```
 
-根目录 `tmp/`、`private/`、输出目录和构建产物由 Git 忽略。交接文档引用的本机原始采集数据、研究脚本及反汇编不在此仓库；克隆后可运行产品测试，但不能仅凭仓库复现全部历史实测实验。原厂离线测试工件的来源和范围记录在 `tests/data/` 的对应 JSON 中。
+源码包含两份 BridgeV2 MATLAB 内核和桌面运行依赖。原始扫描、离线研究脚本和本机样品目录清单不随安装包发布。
 
-## 测试
+## 本地启动核验
 
-在 `FDA_Antivib` 目录执行：
+从 `FDA_Antivib` 目录可检查桌面依赖并实际编译运行 SF-V4 找峰内核。
 
 ```powershell
 $env:QT_QPA_PLATFORM = 'offscreen'
 $env:PYVISTA_OFF_SCREEN = 'true'
-..\.venv\Scripts\python.exe -m pytest -q --tb=short
-..\.venv\Scripts\python.exe -m compileall -q app main.py
+..\.venv\Scripts\python.exe main.py --smoke-test-imports
 ```
 
-完整回归覆盖重建、GFDA、表面分析、GUI、导出和发布脚本。无头运行需同时设置 Qt 和 PyVista 的上述环境变量，避免 VTK 尝试初始化交互窗口；正常桌面使用时不要设置这些变量。原厂局部函数及部分应用整链的离线对照，只证明已覆盖的输入与分支；测试通过不等于仪器精度认证。
+正常打开桌面时使用系统图形环境。以交互方式选择工作流和样品的说明在 [使用手册](FDA_Antivib/README.md)。
 
 ## 构建 Windows 安装包
 
@@ -84,7 +91,7 @@ python -m pip install pyinstaller
 pwsh -File scripts/build_windows_exe.ps1
 ```
 
-脚本生成 `dist/分析程序.exe`，执行 `--smoke-test-imports` 检查，再生成 `dist/installer/分析程序-0.1.5-setup.exe`。上传时使用英文文件名 `AnalysisProgram-0.1.5-setup.exe`。新版本必须同步更新 `app/__init__.py` 和 `pyproject.toml`，完成测试、源码提交与标签后上传安装包，并核对远端大小和 SHA-256。
+脚本生成 `dist/分析程序.exe`，执行 `--smoke-test-imports` 检查，再生成 `dist/installer/分析程序-0.1.6-setup.exe`。上传时使用英文文件名 `AnalysisProgram-0.1.6-setup.exe`。新版本必须同步更新 `app/__init__.py` 和 `pyproject.toml`，完成测试、源码提交与标签后上传安装包，并核对远端大小和 SHA-256。
 
 ## 问题反馈与许可状态
 

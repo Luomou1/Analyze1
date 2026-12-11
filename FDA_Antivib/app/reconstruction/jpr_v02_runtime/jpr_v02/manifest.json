@@ -1,0 +1,21 @@
+{
+  "name": "LG-JPR",
+  "version": "0.2",
+  "status": "research_candidate",
+  "preset": "R3/full supported zero-affine phase/joint width/top8",
+  "v01_manifest_sha256": "70ed1388a234c38030b13d0e87d59d4bc0d16181983c383eada63bd40ad7637e",
+  "files": {
+    "jpr_v02/api.py": "9ae3ce6fdd3ca1f010dac82abafe31770dd23cf46f6c288cd48afdaafd5fb971",
+    "jpr_v02/config.py": "0f73d76775fb54f4fc02a8375a4d5f8a32697acf0aa3b69ba39b89c1a92ddaa1",
+    "jpr_v02/initializer.py": "749d362b21ba504102385769888c10d0fbd593df056e3a13bab4ce1e7dccc3c5",
+    "jpr_v02/model.py": "ef67e78c949a48d0b78d1aaa5c9652537bc417eec20c49035ecb18a5865f1f1f",
+    "jpr_v02/fast_height.py": "a16ba78016a08aeaa5deaab6b4bbbaa36394b4649e6cf8a8f7ed8e1e14a2f995",
+    "jpr_v02/budget_height.py": "0da19f41a28fa47d2588b7fb524c46beb5de71a115010635fa05772dcfc08bb9",
+    "jpr_v02/height_basis.py": "2497f9c66d9458506754d6f2308b3433a22dde363384a9651bb95d1430ba30cf",
+    "jpr_v02/__init__.py": "c02cfeaba6a577a2d755b972aaf2b4efe9e23ca16f1b74fd43d9bb538b76965a"
+  },
+  "formal_lg_passed": false,
+  "innovation_proven": false,
+  "distribution": "desktop",
+  "upstream_manifest_sha256": "fd81176f54566ec4b8bb081f115604cc90505bc6e8cb34d56892d348b257d949"
+}

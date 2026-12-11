@@ -45,13 +45,23 @@ from PySide6.QtWidgets import (
 
 from app import APP_NAME, __version__
 from app.reconstruction.diagnostics import build_pixel_analysis
+from app.reconstruction.antivib_config import ANTIVIB_MODES, DEFAULT_SPATIAL_STRIDE
+from app.reconstruction.bridge_config import BRIDGE_MODES, CENTROID
 from app.gui.gfda_controls import GfdaControls
+from app.gui.gfda_1_controls import Gfda1Controls
+from app.gui.fda_controls import FdaControls
+from app.gui.high2g_controls import High2GNewControls
+from app.gui.metro_controls import MetroControls
+from app.gui.model_diagnostics import ModelPixelWindow
 from app.core.result_model import AnalysisResult
 from app.gui.fringe_profile_window import FringeProfileWindow
 from app.gui.pixel_window import PixelAnalysisWindow
 from app.gui.surface_analysis_page import PlaneAnalysisPage, StepAnalysisPage
+from app.gui.comparison_page import ComparisonAnalysisPage
+from app.gui.scan_trajectory import ScanTrajectoryTab
+from app.gui.height_intensity import HeightIntensityTab
 from app.gui.theme import ThemeMode, build_stylesheet, resolve_theme_mode
-from app.gui.widgets import SectionHeader, StatusPill, StepButton
+from app.gui.widgets import SectionHeader, StepButton
 from app.pipeline.io import collect_image_files
 from app.gui.worker import AnalysisWorker, GlobalK0Worker, UpdateCheckWorker, UpdateDownloadWorker
 from app.pipeline.scan_log import load_actual_positions_um
@@ -90,7 +100,7 @@ class ExportSelectionDialog(QDialog):
 
         for key, label in options:
             checkbox = QCheckBox(label)
-            checkbox.setChecked(True)
+            checkbox.setChecked(False)
             self._checkboxes[key] = checkbox
             layout.addWidget(checkbox)
 
@@ -171,13 +181,15 @@ class MainWindow(QMainWindow):
         self._result: AnalysisResult | None = None
         self._auto_k0_result: dict | None = None
         self._analysis_cube = None
+        self._analysis_full_cube = None
         self._analysis_params: AnalysisParams | None = None
         self._pixel_window: PixelAnalysisWindow | None = None
         self._fringe_profile_window: FringeProfileWindow | None = None
         self._plot_info_labels: dict[str, QLabel] = {}
         self._plot_tabs: dict[str, QWidget] = {}
-        self._preview_step_labels: list[QLabel] = []
         self._diagnostic_tab: QWidget | None = None
+        self._scan_trajectory_tab: ScanTrajectoryTab | None = None
+        self._height_intensity_tab: HeightIntensityTab | None = None
         self._diagnostic_summary: QPlainTextEdit | None = None
         self._theme_mode: ThemeMode = "light"
         self._result_host_layout: QVBoxLayout | None = None
@@ -204,13 +216,15 @@ class MainWindow(QMainWindow):
         self.step_analysis_page = StepAnalysisPage()
         self.main_pages.addWidget(self.plane_analysis_page)
         self.main_pages.addWidget(self.step_analysis_page)
+        self.comparison_analysis_page = ComparisonAnalysisPage()
+        self.main_pages.addWidget(self.comparison_analysis_page)
         self.main_pages.addWidget(self._build_settings_page())
         root_layout.addWidget(self._build_top_command_bar(), 0)
 
         body = QWidget()
         body_layout = QHBoxLayout(body)
         body_layout.setContentsMargins(8, 8, 8, 8)
-        body_layout.setSpacing(6)
+        body_layout.setSpacing(8)
         body_layout.addWidget(self.main_pages, 1)
         root_layout.addWidget(body, 1)
         root_layout.addWidget(self._build_bottom_panel(), 0)
@@ -223,8 +237,8 @@ class MainWindow(QMainWindow):
         bar = QFrame()
         bar.setObjectName("TopCommandBar")
         layout = QHBoxLayout(bar)
-        layout.setContentsMargins(12, 6, 12, 6)
-        layout.setSpacing(10)
+        layout.setContentsMargins(16, 4, 16, 4)
+        layout.setSpacing(8)
 
         brand = QLabel(APP_NAME)
         brand.setObjectName("BrandText")
@@ -233,7 +247,7 @@ class MainWindow(QMainWindow):
         self.global_nav_group = QButtonGroup(self)
         self.global_nav_group.setExclusive(True)
         self.global_nav_buttons: list[QPushButton] = []
-        for index, title in enumerate(("工作台", "平面分析", "台阶分析", "设置")):
+        for index, title in enumerate(("工作台", "平面分析", "台阶分析", "对比分析", "设置")):
             button = QPushButton(title)
             button.setObjectName("TopNavButton")
             button.setCheckable(True)
@@ -255,7 +269,7 @@ class MainWindow(QMainWindow):
         page = QWidget()
         layout = QHBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
+        layout.setSpacing(8)
 
         self.step_rail = self._build_step_rail()
         parameter_panel = self._build_parameter_panel()
@@ -275,25 +289,6 @@ class MainWindow(QMainWindow):
         layout.addWidget(parameter_panel, 0)
         return page
 
-    def _build_log_page(self) -> QWidget:
-        """构建完整运行日志页面。"""
-        page = QFrame()
-        page.setObjectName("ResultWorkspace")
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(14, 14, 14, 14)
-        layout.setSpacing(8)
-
-        title = QLabel("运行日志")
-        title.setObjectName("PageTitle")
-        hint = QLabel("记录公共 K0、分析、结果刷新和导出过程。")
-        hint.setObjectName("MutedLabel")
-        self.log = QPlainTextEdit()
-        self.log.setReadOnly(True)
-        self.log.setMaximumBlockCount(500)
-        layout.addWidget(title)
-        layout.addWidget(hint)
-        layout.addWidget(self.log, 1)
-        return page
 
     def _build_settings_page(self) -> QWidget:
         """构建主题与全局显示设置页面。"""
@@ -308,9 +303,10 @@ class MainWindow(QMainWindow):
 
         card = QFrame()
         card.setObjectName("SettingsCard")
+        card.setMaximumWidth(540)
         card_layout = QFormLayout(card)
         card_layout.setContentsMargins(16, 16, 16, 16)
-        card_layout.setSpacing(10)
+        card_layout.setSpacing(8)
         self.theme_combo = QComboBox()
         self.theme_combo.addItem("跟随系统", "system")
         self.theme_combo.addItem("浅色", "light")
@@ -318,8 +314,6 @@ class MainWindow(QMainWindow):
         self.theme_combo.setCurrentIndex(self.theme_combo.findData("light"))
         self.theme_combo.currentIndexChanged.connect(self._on_theme_changed)
         card_layout.addRow("主题模式", self.theme_combo)
-        card_layout.addRow("界面密度", QLabel("均衡"))
-        card_layout.addRow("目标尺寸", QLabel("1400 × 900（最低 1180 × 760）"))
         layout.addWidget(card, 0)
         layout.addStretch(1)
         return page
@@ -331,7 +325,7 @@ class MainWindow(QMainWindow):
         rail.setMinimumWidth(220)
         rail.setMaximumWidth(240)
         layout = QVBoxLayout(rail)
-        layout.setContentsMargins(10, 12, 10, 12)
+        layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(8)
 
         title = QLabel("分析流程")
@@ -353,9 +347,12 @@ class MainWindow(QMainWindow):
             layout.addWidget(button)
 
         layout.addSpacing(8)
+        self.active_range_summary = QWidget()
+        range_layout = QVBoxLayout(self.active_range_summary)
+        range_layout.setContentsMargins(0, 0, 0, 0)
         range_title = QLabel("有效范围")
         range_title.setObjectName("SectionTitle")
-        layout.addWidget(range_title)
+        range_layout.addWidget(range_title)
         range_grid = QGridLayout()
         range_grid.setContentsMargins(0, 0, 0, 0)
         range_grid.setHorizontalSpacing(8)
@@ -366,11 +363,16 @@ class MainWindow(QMainWindow):
         range_grid.addWidget(QLabel("帧数"), 1, 0)
         self.active_frame_count_label = QLabel("-")
         range_grid.addWidget(self.active_frame_count_label, 1, 1)
-        layout.addLayout(range_grid)
+        range_layout.addLayout(range_grid)
+        layout.addWidget(self.active_range_summary)
 
-        k0_title = QLabel("公共 K0 摘要")
+        self.k0_summary = QWidget()
+        k0_layout = QVBoxLayout(self.k0_summary)
+        k0_layout.setContentsMargins(0, 0, 0, 0)
+        k0_layout.setSpacing(4)
+        k0_title = QLabel("公共 K0")
         k0_title.setObjectName("SectionTitle")
-        layout.addWidget(k0_title)
+        k0_layout.addWidget(k0_title)
         k0_grid = QGridLayout()
         k0_grid.setContentsMargins(0, 0, 0, 0)
         k0_grid.setHorizontalSpacing(8)
@@ -383,19 +385,25 @@ class MainWindow(QMainWindow):
         for row, (label, value) in enumerate(
             (
                 ("K0", self.auto_k0_value_label),
-                ("公共 K0 处背景幅值", self.auto_k0_prominence_label),
+                ("背景幅值", self.auto_k0_prominence_label),
                 ("窗函数", self.auto_k0_window_label),
                 ("补零", self.auto_k0_pad_label),
                 ("有效像素数", self.auto_k0_candidates_label),
             )
         ):
             k0_grid.addWidget(QLabel(label), row, 0)
+            value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             k0_grid.addWidget(value, row, 1)
-        layout.addLayout(k0_grid)
+        k0_layout.addLayout(k0_grid)
+        layout.addWidget(self.k0_summary)
 
+        self.readout_group = QWidget()
+        readout_layout = QVBoxLayout(self.readout_group)
+        readout_layout.setContentsMargins(0, 0, 0, 0)
+        readout_layout.setSpacing(4)
         readout_title = QLabel("当前读数")
         readout_title.setObjectName("SectionTitle")
-        layout.addWidget(readout_title)
+        readout_layout.addWidget(readout_title)
         readout_grid = QGridLayout()
         readout_grid.setContentsMargins(0, 0, 0, 0)
         readout_grid.setHorizontalSpacing(8)
@@ -413,8 +421,11 @@ class MainWindow(QMainWindow):
             )
         ):
             readout_grid.addWidget(QLabel(label), row, 0)
+            value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             readout_grid.addWidget(value, row, 1)
-        layout.addLayout(readout_grid)
+        readout_layout.addLayout(readout_grid)
+        layout.addWidget(self.readout_group)
+        self.readout_group.hide()
         self.readout_label: QLabel | None = None
 
         self.export_text_button = QPushButton("导出数据")
@@ -451,19 +462,15 @@ class MainWindow(QMainWindow):
         """构建只显示当前步骤的参数面板。"""
         panel = QFrame()
         panel.setObjectName("ParameterPanel")
-        panel.setMinimumWidth(310)
+        panel.setMinimumWidth(312)
         panel.setMaximumWidth(360)
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(7)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(8)
 
         self.parameter_title = QLabel("数据与扫描")
         self.parameter_title.setObjectName("PageTitle")
-        self.parameter_hint = QLabel("选择数据并设置扫描采样。")
-        self.parameter_hint.setObjectName("MutedLabel")
-        self.parameter_hint.setWordWrap(True)
         layout.addWidget(self.parameter_title)
-        layout.addWidget(self.parameter_hint)
 
         self.parameter_stack = QStackedWidget()
         self.parameter_stack.addWidget(self._build_data_parameter_page())
@@ -506,8 +513,8 @@ class MainWindow(QMainWindow):
         content = QWidget()
         layout = QVBoxLayout(content)
         layout.setContentsMargins(0, 4, 0, 4)
-        layout.setSpacing(10)
-        layout.addWidget(SectionHeader("输入数据", "支持图像文件夹与 MAT 体数据。"))
+        layout.setSpacing(8)
+        layout.addWidget(SectionHeader("输入数据"))
 
         form = QFormLayout()
         form.setSpacing(8)
@@ -519,7 +526,7 @@ class MainWindow(QMainWindow):
 
         self.image_intensity_mode = QComboBox()
         self.image_intensity_mode.addItem("8-bit 灰度兼容", "legacy_8bit")
-        self.image_intensity_mode.addItem("12-bit 左对齐 Mono16", "mono12_uint16")
+        self.image_intensity_mode.addItem("Mono12（16 位左对齐）", "mono12_uint16")
         mono12_index = self.image_intensity_mode.findData("mono12_uint16")
         if mono12_index >= 0:
             self.image_intensity_mode.setCurrentIndex(mono12_index)
@@ -527,23 +534,25 @@ class MainWindow(QMainWindow):
         form.addRow("图像灰度", self.image_intensity_mode)
 
         self.folder_edit = QLineEdit()
+        self.folder_edit.setPlaceholderText("选择单轮图像目录")
         self.folder_button = QPushButton("选择")
         self.folder_button.clicked.connect(self._choose_folder)
         form.addRow("图像目录", self._build_file_row(self.folder_edit, self.folder_button))
 
         self.mat_edit = QLineEdit()
+        self.mat_edit.setPlaceholderText("选择含三维强度矩阵的 MAT 文件")
         self.mat_button = QPushButton("选择")
         self.mat_button.clicked.connect(self._choose_mat_file)
         form.addRow("MAT 文件", self._build_file_row(self.mat_edit, self.mat_button))
         layout.addLayout(form)
 
-        layout.addWidget(SectionHeader("扫描采样", "上传数据后直接设置扫描起点、步长和非均匀采样日志。"))
+        layout.addWidget(SectionHeader("扫描参数"))
         sampling_form = QFormLayout()
         sampling_form.setSpacing(8)
         self.start_height = QDoubleSpinBox()
         self.start_height.setDecimals(4)
         self.start_height.setRange(-1e6, 1e6)
-        sampling_form.addRow("起始高度 um", self.start_height)
+        sampling_form.addRow("起始高度（μm）", self.start_height)
 
         self.sampling_mode = QComboBox()
         self.sampling_mode.addItem("均匀采样", "uniform")
@@ -552,10 +561,10 @@ class MainWindow(QMainWindow):
         sampling_form.addRow("采样模式", self.sampling_mode)
 
         self.step_size = QDoubleSpinBox()
-        self.step_size.setDecimals(5)
-        self.step_size.setRange(0.00001, 1e6)
+        self.step_size.setDecimals(6)
+        self.step_size.setRange(0.000001, 1e6)
         self.step_size.setValue(0.05)
-        self.step_size_label = QLabel("步长 um")
+        self.step_size_label = QLabel("步长（μm）")
         sampling_form.addRow(self.step_size_label, self.step_size)
 
         self.scan_log_edit = QLineEdit()
@@ -572,54 +581,16 @@ class MainWindow(QMainWindow):
         layout.addStretch(1)
         return self._wrap_parameter_content(content)
 
-    def _build_sampling_parameter_page(self) -> QWidget:
-        content = QWidget()
-        layout = QVBoxLayout(content)
-        layout.setContentsMargins(0, 4, 0, 4)
-        layout.setSpacing(10)
-        layout.addWidget(SectionHeader("扫描采样", "配置轴向采样模型和位移信息。"))
-
-        form = QFormLayout()
-        form.setSpacing(8)
-        self.start_height = QDoubleSpinBox()
-        self.start_height.setDecimals(4)
-        self.start_height.setRange(-1e6, 1e6)
-        form.addRow("起始高度 um", self.start_height)
-
-        self.sampling_mode = QComboBox()
-        self.sampling_mode.addItem("均匀采样", "uniform")
-        self.sampling_mode.addItem("非均匀采样", "nonuniform")
-        self.sampling_mode.currentIndexChanged.connect(self._update_sampling_mode_ui)
-        form.addRow("采样模式", self.sampling_mode)
-
-        self.step_size = QDoubleSpinBox()
-        self.step_size.setDecimals(5)
-        self.step_size.setRange(0.00001, 1e6)
-        self.step_size.setValue(0.05)
-        form.addRow("步长 um", self.step_size)
-
-        self.scan_log_edit = QLineEdit()
-        self.scan_log_button = QPushButton("选择")
-        self.scan_log_button.clicked.connect(self._choose_scan_log)
-        self.scan_log_edit.textChanged.connect(self._refresh_scan_log_summary)
-        form.addRow("scan_log", self._build_file_row(self.scan_log_edit, self.scan_log_button))
-
-        self.scan_log_summary_label = QLabel("未加载 scan_log")
-        self.scan_log_summary_label.setObjectName("MutedLabel")
-        self.scan_log_summary_label.setWordWrap(True)
-        form.addRow("位移摘要", self.scan_log_summary_label)
-        layout.addLayout(form)
-        layout.addStretch(1)
-        return self._wrap_parameter_content(content)
 
     def _build_algorithm_parameter_page(self) -> QWidget:
         content = QWidget()
         layout = QVBoxLayout(content)
         layout.setContentsMargins(0, 4, 0, 4)
-        layout.setSpacing(10)
-        layout.addWidget(SectionHeader("算法配置", "选择 K0、频谱、拟合与工作流参数。"))
+        layout.setSpacing(8)
+        layout.addWidget(SectionHeader("重建参数"))
 
         form = QFormLayout()
+        self._algorithm_form = form
         form.setSpacing(8)
         self.fixed_k0 = QDoubleSpinBox()
         self.fixed_k0.setDecimals(6)
@@ -630,6 +601,8 @@ class MainWindow(QMainWindow):
         self.fixed_k0.setToolTip("High1G / High 2G / GFDA 使用手动公共K0；GFDA 同时用它建立扫描尺度，设为0恢复自动。")
         self.fixed_k0.setValue(0.0)
         self._manual_common_k0 = False
+        self._bridge_k0_mode = None
+        self._manual_k0_values = {}
         self.fixed_k0.valueChanged.connect(self._mark_common_k0_manual)
         form.addRow("公共 K0（rad/μm）", self.fixed_k0)
 
@@ -683,19 +656,38 @@ class MainWindow(QMainWindow):
         self.analysis_method.addItem("High", "high")
         self.analysis_method.addItem("High1G", "high1g")
         self.analysis_method.addItem("High 2G", "high2g")
+        self.analysis_method.addItem("high2g-new", "high2g-new")
+        self.analysis_method.addItem("High2G-64", "high2g-64")
         self.analysis_method.addItem("GFDA", "gfda")
+        self.analysis_method.addItem("gfda_1", "gfda_1")
+        self.analysis_method.addItem("LG", "lg")
+        self.analysis_method.addItem("LG-JPR v0.2", "lg_jpr_v02")
+        self.analysis_method.addItem("SF-V4", "sfv4")
+        for mode, label in BRIDGE_MODES.items():
+            self.analysis_method.addItem(label, mode)
+        for mode, label in ANTIVIB_MODES.items():
+            self.analysis_method.addItem(label, mode)
+        self.analysis_method.addItem("GFDA-Metro", "gfda-metro")
+        self.analysis_method.addItem("ModelFit", "modelfit")
+        self.analysis_method.addItem("originmodelfit", "originmodelfit")
+        self.analysis_method.addItem("普通FDA", "fda")
         self.analysis_method.currentIndexChanged.connect(self._update_analysis_mode_ui)
         self.analysis_method.currentIndexChanged.connect(self._mark_algorithm_configured)
-        form.addRow("工作流", self.analysis_method)
+        form.insertRow(0, "重建算法", self.analysis_method)
         self.analysis_mode_label = QLabel("Normal")
-        form.addRow("当前方法", self.analysis_mode_label)
+        self.analysis_mode_label.setObjectName("MutedLabel")
         layout.addLayout(form)
         self.gfda_controls = GfdaControls(self)
         self.gfda_controls.changed.connect(self._invalidate_gfda_preview)
         self.gfda_controls.setVisible(False)
         layout.addWidget(self.gfda_controls)
+        self.fda_controls = FdaControls(self)
+        self.fda_controls.changed.connect(self._invalidate_fda_preview)
+        layout.addWidget(self.fda_controls)
 
-        layout.addWidget(SectionHeader("运行", "算法参数确认后，在这里直接自动定 K0 或开始分析。"))
+        self._add_high2g_controls(layout)
+
+        layout.addWidget(SectionHeader("运行"))
         self.auto_k0_button = QPushButton("自动定 K0")
         self.auto_k0_button.setObjectName("SecondaryButton")
         self.auto_k0_button.clicked.connect(self._start_auto_k0)
@@ -715,115 +707,18 @@ class MainWindow(QMainWindow):
         layout.addStretch(1)
         return self._wrap_parameter_content(content)
 
-    def _build_run_parameter_page(self) -> QWidget:
-        content = QWidget()
-        layout = QVBoxLayout(content)
-        layout.setContentsMargins(0, 4, 0, 4)
-        layout.setSpacing(10)
-        layout.addWidget(SectionHeader("结果动作", "确认状态后执行分析或导出结果。"))
-
-        self.auto_k0_button = QPushButton("自动定 K0")
-        self.auto_k0_button.setObjectName("SecondaryButton")
-        self.auto_k0_button.clicked.connect(self._start_auto_k0)
-        self.start_button = QPushButton("开始分析")
-        self.start_button.setObjectName("PrimaryButton")
-        self.start_button.clicked.connect(self._start_analysis)
-
-        run_row = QHBoxLayout()
-        run_row.setSpacing(8)
-        run_row.addWidget(self.auto_k0_button)
-        run_row.addWidget(self.start_button)
-        layout.addLayout(run_row)
-        self.run_hint_label = QLabel("完成数据与扫描、算法配置后启用运行。")
-        self.run_hint_label.setObjectName("MutedLabel")
-        self.run_hint_label.setWordWrap(True)
-        layout.addWidget(self.run_hint_label)
-
-        range_group, range_layout = self._build_section("有效范围")
-        range_grid = QGridLayout()
-        range_grid.addWidget(QLabel("帧范围"), 0, 0)
-        self.active_range_label = QLabel("未确认")
-        range_grid.addWidget(self.active_range_label, 0, 1)
-        range_grid.addWidget(QLabel("帧数"), 1, 0)
-        self.active_frame_count_label = QLabel("-")
-        range_grid.addWidget(self.active_frame_count_label, 1, 1)
-        range_layout.addLayout(range_grid)
-        layout.addWidget(range_group)
-
-        k0_group, k0_layout = self._build_section("公共 K0 摘要")
-        k0_form = QFormLayout()
-        self.auto_k0_value_label = QLabel("-")
-        self.auto_k0_prominence_label = QLabel("-")
-        self.auto_k0_window_label = QLabel("-")
-        self.auto_k0_pad_label = QLabel("-")
-        self.auto_k0_candidates_label = QLabel("-")
-        k0_form.addRow("K0", self.auto_k0_value_label)
-        k0_form.addRow("公共 K0 处背景幅值", self.auto_k0_prominence_label)
-        k0_form.addRow("窗函数", self.auto_k0_window_label)
-        k0_form.addRow("补零", self.auto_k0_pad_label)
-        k0_form.addRow("有效像素数", self.auto_k0_candidates_label)
-        k0_layout.addLayout(k0_form)
-        layout.addWidget(k0_group)
-
-        readout_group, readout_layout = self._build_section("当前读数")
-        readout_grid = QGridLayout()
-        self.layer_label = QLabel("-")
-        self.x_label = QLabel("-")
-        self.y_label = QLabel("-")
-        self.value_label = QLabel("-")
-        for row, (label, value) in enumerate(
-            (
-                ("图层", self.layer_label),
-                ("X", self.x_label),
-                ("Y", self.y_label),
-                ("值", self.value_label),
-            )
-        ):
-            readout_grid.addWidget(QLabel(label), row, 0)
-            readout_grid.addWidget(value, row, 1)
-        readout_layout.addLayout(readout_grid)
-        layout.addWidget(readout_group)
-        self.readout_label: QLabel | None = None
-
-        self.export_text_button = QPushButton("导出数据")
-        self.export_text_button.setObjectName("ExportButton")
-        self.export_text_button.clicked.connect(self._export_text)
-        self.export_text_button.setEnabled(False)
-        self.export_figures_button = QPushButton("导出图片")
-        self.export_figures_button.setObjectName("ExportButton")
-        self.export_figures_button.clicked.connect(self._export_figures)
-        self.export_figures_button.setEnabled(False)
-        export_row = QHBoxLayout()
-        export_row.addWidget(self.export_text_button)
-        export_row.addWidget(self.export_figures_button)
-        layout.addLayout(export_row)
-        layout.addStretch(1)
-        return self._wrap_parameter_content(content)
 
     def _select_step(self, index: int) -> None:
         """切换当前参数步骤并保持控件实例和值不变。"""
         index = max(0, min(index, self.parameter_stack.count() - 1))
         titles = ("数据与扫描", "算法与运行")
-        hints = (
-            "选择数据并设置扫描采样。",
-            "设置算法参数，并在同一页直接自动定 K0 或开始分析。",
-        )
         if index == 1:
             self._algorithm_config_touched = True
         self.parameter_stack.setCurrentIndex(index)
         self.parameter_title.setText(titles[index])
-        self.parameter_hint.setText(hints[index])
         self.step_buttons[index].setChecked(True)
         self._refresh_step_states()
 
-    def _select_result_tab(self, key: str) -> None:
-        """从顶部工具带快速切换到指定结果视图。"""
-        self._select_main_page(0)
-        if hasattr(self, "result_content_stack") and hasattr(self, "tabs"):
-            self.result_content_stack.setCurrentWidget(self.tabs)
-            target = self._plot_tabs.get(key)
-            if target is not None:
-                self.tabs.setCurrentWidget(target)
 
     def _refresh_step_states(self, *_args) -> None:
         """根据当前输入给步骤导航提供轻量完成提示。"""
@@ -881,7 +776,8 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "auto_k0_button") or not hasattr(self, "start_button"):
             return
         running = self._thread is not None and self._thread.isRunning()
-        auto_ready = (not running) and self._is_auto_k0_ready()
+        internal_spectrum = self.analysis_method.currentData() in {'sfv4', *ANTIVIB_MODES}
+        auto_ready = (not running) and self._is_auto_k0_ready() and not internal_spectrum
         analysis_ready = (not running) and self._is_analysis_ready()
         self.auto_k0_button.setEnabled(auto_ready)
         self.start_button.setEnabled(analysis_ready)
@@ -897,6 +793,12 @@ class MainWindow(QMainWindow):
             hint = "进入“算法配置”确认参数后，才启用公共 K0 和分析。"
         elif not self._is_analysis_ready():
             hint = "自动定 K0 或填写固定 K0 后，才启用正式分析。"
+        elif self.analysis_method.currentData() == 'sfv4':
+            hint = '使用本轮全部帧和原生像素'
+        elif self.analysis_method.currentData() in BRIDGE_MODES:
+            hint = '需要本机 MATLAB。K0 填 0 自动计算，也可输入正值（rad/μm）。'
+        elif self.analysis_method.currentData() in ANTIVIB_MODES:
+            hint = '前置条件已满足，确认空间采样间隔后直接开始分析。'
         else:
             hint = "前置条件已满足，可自动定 K0 或开始分析。"
         self.run_hint_label.setText(hint)
@@ -926,476 +828,17 @@ class MainWindow(QMainWindow):
         else:
             self.setStyleSheet(stylesheet)
 
-    def _apply_visual_style(self) -> None:
-        """集中设置桌面工作台的视觉风格，避免样式散落在各个控件创建点。"""
-        self.setMinimumSize(1180, 760)
-        self.setStyleSheet(
-            """
-            QMainWindow, QWidget {
-                background: #eef2f6;
-                color: #172033;
-                font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
-                font-size: 13px;
-            }
-            QFrame#HeaderPanel, QFrame#SidePanel, QFrame#CenterPanel, QFrame#BottomPanel {
-                background: #ffffff;
-                border: 1px solid #d8dee8;
-                border-radius: 8px;
-            }
-            QGroupBox {
-                background: #fbfcfe;
-                border: 1px solid #dbe2ea;
-                border-radius: 8px;
-                margin-top: 12px;
-                padding: 12px 10px 10px 10px;
-                font-weight: 600;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 4px;
-                color: #253247;
-            }
-            QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit {
-                background: #ffffff;
-                border: 1px solid #cfd7e3;
-                border-radius: 6px;
-                padding: 5px 7px;
-                selection-background-color: #2563eb;
-            }
-            QPushButton {
-                background: #f8fafc;
-                border: 1px solid #cbd5e1;
-                border-radius: 6px;
-                padding: 7px 10px;
-                font-weight: 600;
-            }
-            QPushButton:hover {
-                background: #edf2f7;
-                border-color: #94a3b8;
-            }
-            QPushButton:disabled {
-                color: #94a3b8;
-                background: #f1f5f9;
-            }
-            QPushButton#PrimaryButton {
-                background: #1f6feb;
-                border-color: #1f6feb;
-                color: #ffffff;
-            }
-            QPushButton#PrimaryButton:hover {
-                background: #1d5fd2;
-            }
-            QPushButton#SecondaryButton {
-                background: #0f766e;
-                border-color: #0f766e;
-                color: #ffffff;
-            }
-            QPushButton#ExportButton {
-                background: #fff7ed;
-                border-color: #fdba74;
-                color: #9a3412;
-            }
-            QTabWidget::pane {
-                border: 1px solid #d8dee8;
-                border-radius: 8px;
-                background: #ffffff;
-                top: -1px;
-            }
-            QTabBar::tab {
-                background: #eef2f6;
-                border: 1px solid #d8dee8;
-                border-bottom: none;
-                padding: 7px 12px;
-                margin-right: 2px;
-                border-top-left-radius: 6px;
-                border-top-right-radius: 6px;
-            }
-            QTabBar::tab:selected {
-                background: #ffffff;
-                color: #1f6feb;
-            }
-            QProgressBar {
-                border: 1px solid #cfd7e3;
-                border-radius: 6px;
-                background: #f8fafc;
-                height: 12px;
-                text-align: center;
-            }
-            QProgressBar::chunk {
-                background: #1f6feb;
-                border-radius: 5px;
-            }
-            """
-        )
-
-    def _build_section(self, title: str) -> tuple[QGroupBox, QVBoxLayout]:
-        """创建统一参数分组，保持左侧流程面板排版一致。"""
-        section = QGroupBox(title)
-        layout = QVBoxLayout(section)
-        layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(8)
-        return section, layout
 
     def _build_file_row(self, edit: QLineEdit, button: QPushButton) -> QWidget:
         """创建路径输入与选择按钮的标准行，减少文件来源控件的重复布局。"""
         row = QWidget()
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
+        layout.setSpacing(8)
         layout.addWidget(edit, 1)
         layout.addWidget(button, 0)
         return row
 
-    def _build_left_panel_redesign(self) -> QWidget:
-        """构建新版左侧流程面板，只重排控件，不改变参数字段与业务含义。"""
-        panel = QFrame()
-        panel.setObjectName("SidePanel")
-        panel.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
-        panel.setMinimumWidth(320)
-        panel.setMaximumWidth(390)
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(12, 12, 12, 12)
-        layout.setSpacing(10)
-
-        title = QLabel("流程参数")
-        title.setStyleSheet("font-size: 16px; font-weight: 700; color: #101828;")
-        layout.addWidget(title)
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        content = QWidget()
-        content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(0, 0, 0, 0)
-        content_layout.setSpacing(10)
-
-        data_section, data_layout = self._build_section("1. 数据来源")
-        data_form = QFormLayout()
-        data_form.setLabelAlignment(Qt.AlignLeft)
-        self.data_source = QComboBox()
-        self.data_source.addItem("图像文件夹", "image_folder")
-        self.data_source.addItem("MAT 数据", "mat_file")
-        self.data_source.currentIndexChanged.connect(self._update_data_source_ui)
-        data_form.addRow("来源", self.data_source)
-
-        self.folder_edit = QLineEdit()
-        self.folder_button = QPushButton("选择")
-        self.folder_button.clicked.connect(self._choose_folder)
-        data_form.addRow("图像目录", self._build_file_row(self.folder_edit, self.folder_button))
-
-        self.mat_edit = QLineEdit()
-        self.mat_button = QPushButton("选择")
-        self.mat_button.clicked.connect(self._choose_mat_file)
-        data_form.addRow("MAT 文件", self._build_file_row(self.mat_edit, self.mat_button))
-        data_layout.addLayout(data_form)
-        content_layout.addWidget(data_section)
-
-        sampling_section, sampling_layout = self._build_section("2. 扫描采样")
-        sampling_form = QFormLayout()
-        sampling_form.setLabelAlignment(Qt.AlignLeft)
-        self.start_height = QDoubleSpinBox()
-        self.start_height.setDecimals(4)
-        self.start_height.setRange(-1e6, 1e6)
-        self.start_height.setValue(0.0)
-        sampling_form.addRow("起始高度 um", self.start_height)
-
-        self.sampling_mode = QComboBox()
-        self.sampling_mode.addItem("均匀采样", "uniform")
-        self.sampling_mode.addItem("非均匀采样", "nonuniform")
-        self.sampling_mode.currentIndexChanged.connect(self._update_sampling_mode_ui)
-        sampling_form.addRow("采样模式", self.sampling_mode)
-
-        self.step_size = QDoubleSpinBox()
-        self.step_size.setDecimals(5)
-        self.step_size.setRange(0.00001, 1e6)
-        self.step_size.setValue(0.05)
-        sampling_form.addRow("步长 um", self.step_size)
-
-        self.scan_log_edit = QLineEdit()
-        self.scan_log_button = QPushButton("选择")
-        self.scan_log_button.clicked.connect(self._choose_scan_log)
-        self.scan_log_edit.textChanged.connect(self._refresh_scan_log_summary)
-        sampling_form.addRow("scan_log", self._build_file_row(self.scan_log_edit, self.scan_log_button))
-
-        self.scan_log_summary_label = QLabel("未加载 scan_log")
-        self.scan_log_summary_label.setWordWrap(True)
-        self.scan_log_summary_label.setStyleSheet("color: #667085;")
-        sampling_form.addRow("位移摘要", self.scan_log_summary_label)
-        sampling_layout.addLayout(sampling_form)
-        content_layout.addWidget(sampling_section)
-
-        algorithm_section, algorithm_layout = self._build_section("3. 算法配置")
-        algorithm_form = QFormLayout()
-        algorithm_form.setLabelAlignment(Qt.AlignLeft)
-        self.fixed_k0 = QDoubleSpinBox()
-        self.fixed_k0.setDecimals(6)
-        self.fixed_k0.setRange(0.0, 1e6)
-        self.fixed_k0.setEnabled(True)
-        self.fixed_k0.setSpecialValueText("自动计算")
-        self.fixed_k0.setKeyboardTracking(False)
-        self.fixed_k0.setToolTip("High1G / High 2G：修改数值后使用手动公共K0；设为0恢复自动计算。")
-        self.fixed_k0.setValue(0.0)
-        self._manual_common_k0 = False
-        self.fixed_k0.valueChanged.connect(self._mark_common_k0_manual)
-        algorithm_form.addRow("公共 K0（rad/μm）", self.fixed_k0)
-
-        self.window_size = QSpinBox()
-        self.window_size.setRange(1, 200)
-        self.window_size.setValue(3)
-        algorithm_form.addRow("左右各取频点数", self.window_size)
-
-        self.analysis_window_name = QComboBox()
-        self.analysis_window_name.addItem("None", "none")
-        none_window_index = self.analysis_window_name.findData("none")
-        if none_window_index >= 0:
-            self.analysis_window_name.setCurrentIndex(none_window_index)
-        algorithm_form.addRow("窗函数", self.analysis_window_name)
-
-        self.analysis_zero_padding_mode = QComboBox()
-        _populate_zero_padding_combo(self.analysis_zero_padding_mode, frame_count=None)
-        self.analysis_zero_padding_mode.setCurrentIndex(self.analysis_zero_padding_mode.findData("fixed_512"))
-        algorithm_form.addRow("补零", self.analysis_zero_padding_mode)
-
-        self.expand_active_range_checkbox = QCheckBox("扩大有效范围")
-        self.expand_active_range_checkbox.setChecked(False)
-        algorithm_form.addRow("范围扩展", self.expand_active_range_checkbox)
-
-        self.active_range_left_expansion_frames = QSpinBox()
-        self.active_range_left_expansion_frames.setRange(0, 10000)
-        self.active_range_left_expansion_frames.setValue(35)
-        self.active_range_left_expansion_frames.setEnabled(False)
-        self.expand_active_range_checkbox.toggled.connect(self.active_range_left_expansion_frames.setEnabled)
-        algorithm_form.addRow("左扩展帧", self.active_range_left_expansion_frames)
-
-        self.active_range_right_expansion_frames = QSpinBox()
-        self.active_range_right_expansion_frames.setRange(0, 10000)
-        self.active_range_right_expansion_frames.setValue(35)
-        self.active_range_right_expansion_frames.setEnabled(False)
-        self.expand_active_range_checkbox.toggled.connect(self.active_range_right_expansion_frames.setEnabled)
-        algorithm_form.addRow("右扩展帧", self.active_range_right_expansion_frames)
-
-        self.fitting = QComboBox()
-        self.fitting.addItem("加权拟合", "weighted")
-        algorithm_form.addRow("拟合", self.fitting)
-
-        self.unwrap = QComboBox()
-        self.unwrap.addItem("EXE连续频段展开", "exe")
-        self.unwrap.addItem("unwrap1", "unwrap1")
-        self.unwrap.setCurrentIndex(self.unwrap.findData("exe"))
-        algorithm_form.addRow("解包裹", self.unwrap)
-
-        self.analysis_mode_label = QLabel("Normal")
-        algorithm_form.addRow("方法", self.analysis_mode_label)
-
-        self.analysis_method = QComboBox()
-        self.analysis_method.addItem("Normal", "normal")
-        self.analysis_method.addItem("High", "high")
-        self.analysis_method.addItem("High1G", "high1g")
-        self.analysis_method.addItem("High 2G", "high2g")
-        self.analysis_method.addItem("GFDA", "gfda")
-        self.analysis_method.currentIndexChanged.connect(self._update_analysis_mode_ui)
-        algorithm_form.addRow("工作流", self.analysis_method)
-        algorithm_layout.addLayout(algorithm_form)
-        content_layout.addWidget(algorithm_section)
-
-        command_section, command_layout = self._build_section("4. 命令")
-        self.auto_k0_button = QPushButton("自动定 K0")
-        self.auto_k0_button.setObjectName("SecondaryButton")
-        self.auto_k0_button.clicked.connect(self._start_auto_k0)
-        self.start_button = QPushButton("开始分析")
-        self.start_button.setObjectName("PrimaryButton")
-        self.start_button.clicked.connect(self._start_analysis)
-        self.export_text_button = QPushButton("导出数据")
-        self.export_text_button.setObjectName("ExportButton")
-        self.export_text_button.clicked.connect(self._export_text)
-        self.export_text_button.setEnabled(False)
-        self.export_figures_button = QPushButton("导出图片")
-        self.export_figures_button.setObjectName("ExportButton")
-        self.export_figures_button.clicked.connect(self._export_figures)
-        self.export_figures_button.setEnabled(False)
-
-        command_layout.addWidget(self.auto_k0_button)
-        command_layout.addWidget(self.start_button)
-        export_row = QHBoxLayout()
-        export_row.setContentsMargins(0, 0, 0, 0)
-        export_row.setSpacing(8)
-        export_row.addWidget(self.export_text_button)
-        export_row.addWidget(self.export_figures_button)
-        command_layout.addLayout(export_row)
-        content_layout.addWidget(command_section)
-        content_layout.addStretch(1)
-
-        scroll.setWidget(content)
-        layout.addWidget(scroll, 1)
-        self._update_data_source_ui()
-        self._update_sampling_mode_ui()
-        return panel
-
-    def _build_left_panel(self) -> QWidget:
-        """构建参数设置与任务控制面板。"""
-        panel = QFrame()
-        panel.setFrameShape(QFrame.StyledPanel)
-        panel.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
-        panel.setMinimumWidth(270)
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(8, 8, 8, 8)
-        layout.setSpacing(8)
-
-        title = QLabel("分析参数")
-        title.setStyleSheet("font-weight: 600; font-size: 15px;")
-        layout.addWidget(title)
-
-        form = QFormLayout()
-
-        self.data_source = QComboBox()
-        self.data_source.addItem("图像文件夹", "image_folder")
-        self.data_source.addItem("MAT 数据", "mat_file")
-        self.data_source.currentIndexChanged.connect(self._update_data_source_ui)
-        form.addRow("数据来源", self.data_source)
-
-        self.folder_edit = QLineEdit()
-        self.folder_button = QPushButton("选择文件夹")
-        self.folder_button.clicked.connect(self._choose_folder)
-        folder_row = QWidget()
-        folder_layout = QHBoxLayout(folder_row)
-        folder_layout.setContentsMargins(0, 0, 0, 0)
-        folder_layout.addWidget(self.folder_edit, 1)
-        folder_layout.addWidget(self.folder_button)
-        form.addRow("图像文件夹", folder_row)
-
-        self.mat_edit = QLineEdit()
-        self.mat_button = QPushButton("选择 MAT")
-        self.mat_button.clicked.connect(self._choose_mat_file)
-        mat_row = QWidget()
-        mat_layout = QHBoxLayout(mat_row)
-        mat_layout.setContentsMargins(0, 0, 0, 0)
-        mat_layout.addWidget(self.mat_edit, 1)
-        mat_layout.addWidget(self.mat_button)
-        form.addRow("MAT 文件", mat_row)
-
-        self.start_height = QDoubleSpinBox()
-        self.start_height.setDecimals(4)
-        self.start_height.setRange(-1e6, 1e6)
-        self.start_height.setValue(0.0)
-        form.addRow("起始高度（um）", self.start_height)
-
-        self.sampling_mode = QComboBox()
-        self.sampling_mode.addItem("均匀采样", "uniform")
-        self.sampling_mode.addItem("非均匀采样", "nonuniform")
-        self.sampling_mode.currentIndexChanged.connect(self._update_sampling_mode_ui)
-        form.addRow("采样模式", self.sampling_mode)
-
-        self.step_size = QDoubleSpinBox()
-        self.step_size.setDecimals(5)
-        self.step_size.setRange(0.00001, 1e6)
-        self.step_size.setValue(0.05)
-        form.addRow("步长（um）", self.step_size)
-
-        self.scan_log_edit = QLineEdit()
-        self.scan_log_button = QPushButton("选择 scan_log")
-        self.scan_log_button.clicked.connect(self._choose_scan_log)
-        self.scan_log_edit.textChanged.connect(self._refresh_scan_log_summary)
-        scan_log_row = QWidget()
-        scan_log_layout = QHBoxLayout(scan_log_row)
-        scan_log_layout.setContentsMargins(0, 0, 0, 0)
-        scan_log_layout.addWidget(self.scan_log_edit, 1)
-        scan_log_layout.addWidget(self.scan_log_button)
-        form.addRow("scan_log", scan_log_row)
-
-        self.scan_log_summary_label = QLabel("未加载 scan_log")
-        self.scan_log_summary_label.setWordWrap(True)
-        form.addRow("位移摘要", self.scan_log_summary_label)
-
-        self.fixed_k0 = QDoubleSpinBox()
-        self.fixed_k0.setDecimals(6)
-        self.fixed_k0.setRange(0.0, 1e6)
-        self.fixed_k0.setEnabled(True)
-        self.fixed_k0.setSpecialValueText("自动计算")
-        self.fixed_k0.setKeyboardTracking(False)
-        self.fixed_k0.setToolTip("High1G / High 2G：修改数值后使用手动公共K0；设为0恢复自动计算。")
-        self.fixed_k0.setValue(0.0)
-        self._manual_common_k0 = False
-        self.fixed_k0.valueChanged.connect(self._mark_common_k0_manual)
-        form.addRow("公共 K0（rad/μm）", self.fixed_k0)
-
-        self.window_size = QSpinBox()
-        self.window_size.setRange(1, 200)
-        self.window_size.setValue(3)
-        form.addRow("左右各取频点数", self.window_size)
-
-        self.analysis_window_name = QComboBox()
-        self.analysis_window_name.addItem("None", "none")
-        none_window_index = self.analysis_window_name.findData("none")
-        if none_window_index >= 0:
-            self.analysis_window_name.setCurrentIndex(none_window_index)
-        form.addRow("分析窗函数", self.analysis_window_name)
-
-        self.analysis_zero_padding_mode = QComboBox()
-        _populate_zero_padding_combo(self.analysis_zero_padding_mode, frame_count=None)
-        self.analysis_zero_padding_mode.setCurrentIndex(self.analysis_zero_padding_mode.findData("fixed_512"))
-        form.addRow("正式分析补零", self.analysis_zero_padding_mode)
-
-        self.expand_active_range_checkbox = QCheckBox("扩大有效范围")
-        self.expand_active_range_checkbox.setChecked(False)
-        form.addRow("有效范围扩展", self.expand_active_range_checkbox)
-
-        self.active_range_left_expansion_frames = QSpinBox()
-        self.active_range_left_expansion_frames.setRange(0, 10000)
-        self.active_range_left_expansion_frames.setValue(35)
-        self.active_range_left_expansion_frames.setEnabled(False)
-        self.expand_active_range_checkbox.toggled.connect(self.active_range_left_expansion_frames.setEnabled)
-        form.addRow("左扩展帧数", self.active_range_left_expansion_frames)
-
-        self.active_range_right_expansion_frames = QSpinBox()
-        self.active_range_right_expansion_frames.setRange(0, 10000)
-        self.active_range_right_expansion_frames.setValue(35)
-        self.active_range_right_expansion_frames.setEnabled(False)
-        self.expand_active_range_checkbox.toggled.connect(self.active_range_right_expansion_frames.setEnabled)
-        form.addRow("右扩展帧数", self.active_range_right_expansion_frames)
-
-        self.fitting = QComboBox()
-        self.fitting.addItem("加权拟合", "weighted")
-        form.addRow("拟合方式", self.fitting)
-
-        self.unwrap = QComboBox()
-        self.unwrap.addItem("EXE连续频段展开", "exe")
-        self.unwrap.addItem("unwrap1", "unwrap1")
-        self.unwrap.setCurrentIndex(self.unwrap.findData("exe"))
-        form.addRow("解包裹方式", self.unwrap)
-
-        self.analysis_mode_label = QLabel("Normal")
-        form.addRow("方法", self.analysis_mode_label)
-
-        self.analysis_method = QComboBox()
-        self.analysis_method.addItem("Normal", "normal")
-        self.analysis_method.addItem("High", "high")
-        self.analysis_method.addItem("High1G", "high1g")
-        self.analysis_method.addItem("High 2G", "high2g")
-        self.analysis_method.addItem("GFDA", "gfda")
-        self.analysis_method.currentIndexChanged.connect(self._update_analysis_mode_ui)
-        form.addRow("工作流", self.analysis_method)
-        layout.addLayout(form)
-
-        self.auto_k0_button = QPushButton("自动定 K0")
-        self.auto_k0_button.clicked.connect(self._start_auto_k0)
-        self.start_button = QPushButton("开始分析")
-        self.start_button.clicked.connect(self._start_analysis)
-        self.export_text_button = QPushButton("导出数据")
-        self.export_text_button.clicked.connect(self._export_text)
-        self.export_text_button.setEnabled(False)
-        self.export_figures_button = QPushButton("导出图片")
-        self.export_figures_button.clicked.connect(self._export_figures)
-        self.export_figures_button.setEnabled(False)
-
-        layout.addWidget(self.auto_k0_button)
-        layout.addWidget(self.start_button)
-        layout.addWidget(self.export_text_button)
-        layout.addWidget(self.export_figures_button)
-        layout.addStretch(1)
-        self._update_data_source_ui()
-        self._update_sampling_mode_ui()
-        return panel
 
     def _build_center_panel(self) -> QWidget:
         """
@@ -1416,6 +859,7 @@ class MainWindow(QMainWindow):
         preview_title = QLabel("结果预览")
         preview_title.setObjectName("PageTitle")
         title_row.addWidget(preview_title, 0)
+        title_row.addWidget(self.analysis_mode_label, 0)
         title_row.addStretch(1)
         self._high2g_diagnostics_visible = False
         self._high2g_diagnostics_ready = False
@@ -1464,109 +908,42 @@ class MainWindow(QMainWindow):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(24, 24, 24, 24)
-        layout.setSpacing(7)
+        layout.setSpacing(8)
         layout.addStretch(1)
 
-        title = QLabel("准备开始扫描分析")
+        title = self.empty_title = QLabel("等待扫描数据")
         title.setObjectName("EmptyStateTitle")
         title.setAlignment(Qt.AlignCenter)
-        description = QLabel("完成数据与扫描、算法配置后，在右侧运行公共 K0 或正式分析。")
+        description = self.empty_description = QLabel("选择一轮图像或 MAT 数据，在“算法与运行”中开始重建")
         description.setObjectName("MutedLabel")
         description.setAlignment(Qt.AlignCenter)
         description.setWordWrap(True)
         layout.addWidget(title)
         layout.addWidget(description)
+        choose = self.empty_choose = QPushButton("选择数据…")
+        choose.setAccessibleName("选择当前来源的扫描数据")
+        choose.clicked.connect(self._choose_preview_source)
+        layout.addWidget(choose, 0, Qt.AlignHCenter)
         layout.addStretch(1)
         return page
 
-    def _build_preview_flow_strip(self) -> QHBoxLayout:
-        """构建预览流程条，让数据、K0、分析、预览、导出形成明确顺序。"""
-        flow_layout = QHBoxLayout()
-        flow_layout.setContentsMargins(0, 0, 0, 0)
-        flow_layout.setSpacing(6)
-        self._preview_step_labels = []
-        for label in ("1 数据", "2 K0", "3 分析", "4 预览", "5 导出"):
-            step_label = StatusPill(label)
-            step_label.setMinimumHeight(28)
-            self._preview_step_labels.append(step_label)
-            flow_layout.addWidget(step_label)
-        return flow_layout
 
-    def _set_preview_stage(self, active_index: int) -> None:
-        """兼容旧调用；当前界面不再显示第二套流程条。"""
-        for index, label in enumerate(self._preview_step_labels):
-            if index < active_index:
-                label.set_status("success")
-            elif index == active_index:
-                label.set_status("running")
-            else:
-                label.set_status("idle")
-
-    def _build_right_panel(self) -> QWidget:
-        """构建右侧数据读数区。"""
-        self.value_panel = QFrame()
-        self.value_panel.setObjectName("SidePanel")
-        self.value_panel.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
-        self.value_panel.setMinimumWidth(280)
-        self.value_panel.setMaximumWidth(340)
-        layout = QVBoxLayout(self.value_panel)
-        layout.setContentsMargins(12, 12, 12, 12)
-        layout.setSpacing(10)
-
-        title = QLabel("预览读数")
-        title.setStyleSheet("font-size: 16px; font-weight: 700; color: #101828;")
-        layout.addWidget(title)
-
-        readout_section, readout_layout = self._build_section("当前点")
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(8)
-        grid.addWidget(QLabel("图层"), 0, 0)
-        self.layer_label = QLabel("-")
-        grid.addWidget(self.layer_label, 0, 1)
-        grid.addWidget(QLabel("X"), 1, 0)
-        self.x_label = QLabel("-")
-        grid.addWidget(self.x_label, 1, 1)
-        grid.addWidget(QLabel("Y"), 2, 0)
-        self.y_label = QLabel("-")
-        grid.addWidget(self.y_label, 2, 1)
-        grid.addWidget(QLabel("值"), 3, 0)
-        self.value_label = QLabel("-")
-        grid.addWidget(self.value_label, 3, 1)
-        readout_layout.addLayout(grid)
-        layout.addWidget(readout_section)
-
-        range_section, range_layout = self._build_section("有效范围")
-        range_grid = QGridLayout()
-        range_grid.setHorizontalSpacing(10)
-        range_grid.setVerticalSpacing(8)
-        range_grid.addWidget(QLabel("帧范围"), 0, 0)
-        self.active_range_label = QLabel("未确认")
-        range_grid.addWidget(self.active_range_label, 0, 1)
-        range_grid.addWidget(QLabel("帧数"), 1, 0)
-        self.active_frame_count_label = QLabel("-")
-        range_grid.addWidget(self.active_frame_count_label, 1, 1)
-        range_layout.addLayout(range_grid)
-        layout.addWidget(range_section)
-
-        # 这些标签继续保留为状态字段，避免公共 K0 完成回调访问空属性，
-        # 但不再挂到界面上，以满足“删除摘要和说明部分”的要求。
-        self.auto_k0_value_label = QLabel("-")
-        self.auto_k0_prominence_label = QLabel("-")
-        self.auto_k0_window_label = QLabel("-")
-        self.auto_k0_pad_label = QLabel("-")
-        self.auto_k0_candidates_label = QLabel("-")
-        self.readout_label: QLabel | None = None
-        layout.addStretch(1)
-        return self.value_panel
+    def _choose_preview_source(self) -> None:
+        if self._thread is not None and self._thread.isRunning():
+            return
+        self._select_step(0)
+        if self.data_source.currentData() == "mat_file":
+            self._choose_mat_file()
+        else:
+            self._choose_folder()
 
     def _build_bottom_panel(self) -> QWidget:
         """构建紧凑底部状态栏。"""
         panel = QFrame()
         panel.setObjectName("BottomStatusBar")
         layout = QHBoxLayout(panel)
-        layout.setContentsMargins(12, 7, 12, 7)
-        layout.setSpacing(10)
+        layout.setContentsMargins(12, 4, 12, 4)
+        layout.setSpacing(8)
 
         self.status_label = QLabel("空闲")
         self.progress = QProgressBar()
@@ -1587,7 +964,7 @@ class MainWindow(QMainWindow):
         container.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         tab_layout = QVBoxLayout(container)
         tab_layout.setContentsMargins(8, 8, 8, 8)
-        tab_layout.setSpacing(6)
+        tab_layout.setSpacing(8)
 
         toolbar_row = QHBoxLayout()
         toolbar_row.setContentsMargins(0, 0, 0, 0)
@@ -1646,7 +1023,7 @@ class MainWindow(QMainWindow):
 
         self._diagnostic_summary = QPlainTextEdit()
         self._diagnostic_summary.setReadOnly(True)
-        self._diagnostic_summary.setPlaceholderText("分析完成后显示 h（斜率高度）与 h_prime（最终高度）的对比摘要。")
+        self._diagnostic_summary.setPlaceholderText("重建完成后可查看本轮诊断")
         layout.addWidget(self._diagnostic_summary, 1)
         return container
 
@@ -1654,7 +1031,7 @@ class MainWindow(QMainWindow):
         """同步更新右侧读数区和当前图层提示。"""
         if self.readout_label is not None:
             self.readout_label.setText(text)
-        self.layer_label.setText(layer)
+        self.layer_label.setText({"h": "初始高度", "h_prime": "重建高度", "phi0": "相位 φ₀"}.get(layer, layer))
         self._plot_info_labels[layer].setText(text)
 
         parts = [part.strip() for part in text.split(",")]
@@ -1690,7 +1067,8 @@ class MainWindow(QMainWindow):
     def _update_data_source_ui(self) -> None:
         """根据数据来源切换图像目录与 MAT 文件控件。"""
         is_mat_file = str(self.data_source.currentData()) == "mat_file"
-        self.image_intensity_mode.setEnabled(not is_mat_file)
+        sfv4 = hasattr(self, 'analysis_method') and self.analysis_method.currentData() == 'sfv4'
+        self.image_intensity_mode.setEnabled(not is_mat_file and not sfv4)
         self.folder_edit.setEnabled(not is_mat_file)
         self.folder_button.setEnabled(not is_mat_file)
         self.mat_edit.setEnabled(is_mat_file)
@@ -1737,29 +1115,40 @@ class MainWindow(QMainWindow):
     def _is_high2g_mode(self) -> bool:
         """只有 high2g 系列工作流需要显示 high2g gap 专属图层。"""
         method = str(self.analysis_method.currentData()).strip().lower()
-        return method in {"high2g", "gfda"}
+        return method in {"high2g", "high2g-new", "high2g-64", "gfda", "gfda_1", "gfda-metro"}
 
     def _refresh_result_tabs(self) -> None:
         """根据当前工作流刷新结果页签。"""
         self.high2g_diagnostics_button.setVisible(self._is_high2g_mode())
-        result_ready = self._result is not None and self._result.extras.get("analysis_method") in {"high2g", "gfda"}
+        result_ready = self._result is not None and self._result.extras.get("analysis_method") in {"high2g", "high2g-new", "high2g-64", "gfda", "gfda_1", "gfda-metro"}
         self.high2g_diagnostics_button.setEnabled(result_ready)
         current_widget = self.tabs.currentWidget() if hasattr(self, "tabs") else None
         self.tabs.clear()
-        self.tabs.addTab(self._plot_tabs["h"], "Height")
-        self.tabs.addTab(self._plot_tabs["h_prime"], "height_prime")
-        self.tabs.addTab(self._plot_tabs["phi0"], "phi0")
-        self.tabs.addTab(self._plot_tabs["surface"], "三维图")
-        self.tabs.addTab(self._plot_tabs["h_prime_surface"], "h_prime三维图")
-        self.tabs.addTab(self._plot_tabs["comparison"], "对比图")
-        self.tabs.addTab(self._plot_tabs["k0"], "公共 K0 频谱")
+        display_method = self._result.extras.get('analysis_method') if self._result is not None else self.analysis_method.currentData()
+        single_height = display_method in {'sfv4', *BRIDGE_MODES, *ANTIVIB_MODES}
+        if not single_height:
+            self.tabs.addTab(self._plot_tabs["h"], "初始高度")
+        self.tabs.addTab(self._plot_tabs["h_prime"], "重建高度")
+        if not single_height:
+            self.tabs.addTab(self._plot_tabs["phi0"], "相位 φ₀")
+            self.tabs.addTab(self._plot_tabs["surface"], "初始三维")
+        self.tabs.addTab(self._plot_tabs["h_prime_surface"], "重建三维")
+        if not single_height:
+            self.tabs.addTab(self._plot_tabs["comparison"], "对比图")
+        if not single_height or display_method in BRIDGE_MODES or self.analysis_method.currentData() in BRIDGE_MODES:
+            self.tabs.addTab(self._plot_tabs["k0"], "公共 K0 频谱")
+        if self._result is not None and display_method in {'gfda_1','sfv4', *BRIDGE_MODES}:
+            if self._scan_trajectory_tab is not None:
+                self.tabs.addTab(self._scan_trajectory_tab, '扫描路线对比')
+            if display_method == 'gfda_1' and self._height_intensity_tab is not None:
+                self.tabs.addTab(self._height_intensity_tab, '高度—强度')
         if self._is_high2g_mode() and self._high2g_diagnostics_visible:
-            self.tabs.addTab(self._plot_tabs["theta"], "Coherece")
-            self.tabs.addTab(self._plot_tabs["final_height_phase"], "Final Height Map (phase)")
+            self.tabs.addTab(self._plot_tabs["theta"], "相干相位")
+            self.tabs.addTab(self._plot_tabs["final_height_phase"], "最终高度相位")
             self.tabs.addTab(self._plot_tabs["merit"], "merit 质量图")
-            self.tabs.addTab(self._plot_tabs["high2g_raw"], "Disconnected high2g gap")
-            self.tabs.addTab(self._plot_tabs["high2g_final"], "Final high2g gap")
-            self.tabs.addTab(self._plot_tabs["fringe_order"], "Fringe Order Map")
+            self.tabs.addTab(self._plot_tabs["high2g_raw"], "连接前间隙")
+            self.tabs.addTab(self._plot_tabs["high2g_final"], "连接后间隙")
+            self.tabs.addTab(self._plot_tabs["fringe_order"], "条纹级次")
             self.tabs.addTab(self._plot_tabs["confidence"], "置信度图")
         if self._is_diagnostic_mode() and (not self._is_high2g_mode() or self._high2g_diagnostics_visible) and self._diagnostic_tab is not None:
             self.tabs.addTab(self._diagnostic_tab, "诊断摘要")
@@ -1768,8 +1157,93 @@ class MainWindow(QMainWindow):
             if index >= 0:
                 self.tabs.setCurrentIndex(index)
 
+    def _update_gfda_previews(self) -> None:
+        """主结果预览使用本次正式坐标与原始图像，独立于额外诊断开关。"""
+        if self._result is None:
+            return
+        method = self._result.extras.get('analysis_method')
+        if method not in {'gfda_1', 'sfv4', *BRIDGE_MODES}:
+            if self._height_intensity_tab is not None:
+                self._height_intensity_tab.set_result(None, self._result)
+            return
+        if self._scan_trajectory_tab is None:
+            self._scan_trajectory_tab = ScanTrajectoryTab(self)
+        if method in BRIDGE_MODES:
+            extra = self._result.extras
+            self._scan_trajectory_tab.set_positions(extra['scan_positions_raw_um'],
+                extra['scan_positions_used_um'], extra['bridgev2_step_support'], method=method)
+            return
+        if method == 'sfv4':
+            extra = self._result.extras
+            support = extra['sfv4_support']
+            self._scan_trajectory_tab.set_positions(extra['scan_positions_raw_um'], extra['scan_positions_used_um'],
+                                                   support[:-1] & support[1:], method='sfv4')
+            return
+        self._scan_trajectory_tab.set_positions(
+            np.asarray(self._result.extras['scan_positions_raw_um'], dtype=np.float64),
+            np.asarray(self._result.extras['scan_positions_estimated_raw_um'], dtype=np.float64),
+            np.asarray(self._result.extras['scan_step_confidence'], dtype=np.float64),
+        )
+        if self._height_intensity_tab is None:
+            self._height_intensity_tab = HeightIntensityTab(self)
+        self._height_intensity_tab.set_result(self._analysis_cube, self._result)
+
+    def _switch_bridge_k0(self) -> None:
+        """峰值和重心的 K0 定义不同。只恢复各自的手动值，自动估计按当前数据重算。"""
+        current = self.analysis_method.currentData()
+        mode = current if current in BRIDGE_MODES else None
+        if mode == self._bridge_k0_mode:
+            return
+        self._manual_k0_values[self._bridge_k0_mode] = self.fixed_k0.value() if self._manual_common_k0 else 0.
+        self._bridge_k0_mode = mode
+        value = self._manual_k0_values.get(mode, 0.)
+        self.fixed_k0.setValue(value)
+        self._manual_common_k0 = value > 0
+        self._auto_k0_result = None
+        self.k0_summary.hide()
+        for label in (self.auto_k0_value_label, self.auto_k0_prominence_label, self.auto_k0_window_label,
+                      self.auto_k0_pad_label, self.auto_k0_candidates_label):
+            label.setText('-')
+        if self._result is None:
+            self.k0_canvas.clear_spectrum()
+
     def _update_analysis_mode_ui(self) -> None:
         """刷新当前工作流对应的结果页签。"""
+        is_high2g64 = self.analysis_method.currentData() == 'high2g-64'
+        is_high2g_new = self.analysis_method.currentData() == 'high2g-new'
+        is_gfda1 = self.analysis_method.currentData() == 'gfda_1'
+        is_antivib = self.analysis_method.currentData() in ANTIVIB_MODES
+        is_sfv4 = self.analysis_method.currentData() == 'sfv4'
+        is_bridge = self.analysis_method.currentData() in BRIDGE_MODES
+        is_source_model = self.analysis_method.currentData() in {'sfv4','lg','lg_jpr_v02'} or is_antivib
+        internal_spectrum = is_antivib or is_sfv4
+        if is_sfv4 and not hasattr(self, '_pre_sfv4_intensity'):
+            self._pre_sfv4_intensity = self.image_intensity_mode.currentData()
+            self.image_intensity_mode.setCurrentIndex(self.image_intensity_mode.findData('mono12_uint16'))
+        elif not is_sfv4 and hasattr(self, '_pre_sfv4_intensity'):
+            self.image_intensity_mode.setCurrentIndex(self.image_intensity_mode.findData(self._pre_sfv4_intensity))
+            del self._pre_sfv4_intensity
+        self._update_data_source_ui()
+        self.antivib_controls.setVisible(is_antivib)
+        self.auto_k0_button.setVisible(not internal_spectrum)
+        self.fixed_k0.setVisible(not internal_spectrum)
+        self.k0_summary.setVisible(not internal_spectrum and (self._auto_k0_result is not None or
+            (self._result is not None and bool(np.isfinite(self._result.k0_value)))))
+        if hasattr(self, '_algorithm_form'):
+            k0_label = self._algorithm_form.labelForField(self.fixed_k0)
+            if k0_label is not None:
+                k0_label.setVisible(not internal_spectrum)
+        is_metro = self.analysis_method.currentData() in {'gfda-metro', 'modelfit', 'originmodelfit'}
+        uses_pixel_window = is_high2g64 or is_high2g_new or is_gfda1 or is_metro or is_source_model or is_bridge
+        # Metro 内核自带拟合和频谱规则，隐藏不参与计算的旧参数及标签。
+        for control in (self.window_size, self.analysis_window_name, self.analysis_zero_padding_mode,
+                        self.fitting, self.unwrap):
+            control.setVisible(not (is_metro or is_source_model or is_bridge))
+            if hasattr(self, '_algorithm_form'):
+                label = self._algorithm_form.labelForField(control)
+                if label is not None:
+                    label.setVisible(not (is_metro or is_source_model or is_bridge))
+        uses_strict_band = is_high2g_new or (is_high2g64 and self.high2g64_auto_band.isChecked())
         for name, label, data in (("fitting", "MetroPro 功率加权直线", "weighted"),
                                   ("analysis_window_name", "实际帧数原始矩形窗", "none"),
                                   ("analysis_zero_padding_mode", "按数据帧数（不补零）", "none")):
@@ -1780,38 +1254,165 @@ class MainWindow(QMainWindow):
                 control.addItem(label, data)
                 control.setEnabled(False)
                 control.blockSignals(False)
-        is_gfda = self.analysis_method.currentData() == 'gfda'
-        self.unwrap.setEnabled(not is_gfda)
+        is_gfda = self.analysis_method.currentData() in {'gfda', 'gfda_1', 'gfda-metro'}
+        is_fda = self.analysis_method.currentData() == 'fda'
+        if is_high2g64:
+            self.analysis_window_name.setItemText(0, '原始64帧矩形窗')
+            self.analysis_zero_padding_mode.setItemText(0, '64点FFT（不补零）')
+        if is_high2g_new:
+            self.analysis_window_name.setItemText(0, 'Metro原始连续窗口')
+            self.analysis_zero_padding_mode.setItemText(0, 'Metro N点FFT（不补零）')
+        self.fixed_k0.blockSignals(True)
+        if (is_fda or is_metro or is_gfda1 or is_source_model) and not hasattr(self, '_fda_previous_k0'):
+            # 普通FDA只用自动K0；暂存其他工作流的手动设置，返回时完整恢复。
+            self._fda_previous_k0 = (self.fixed_k0.value(), self._manual_common_k0)
+            self._manual_common_k0 = False
+            self.fixed_k0.setValue(0.)
+        elif not (is_fda or is_metro or is_gfda1 or is_source_model) and hasattr(self, '_fda_previous_k0'):
+            value, manual = self._fda_previous_k0
+            self.fixed_k0.setValue(value)
+            self._manual_common_k0 = manual
+            del self._fda_previous_k0
+        if not (is_fda or is_metro or is_gfda1 or is_source_model):
+            self._switch_bridge_k0()
+        self.fixed_k0.blockSignals(False)
+        self.unwrap.setEnabled(not (is_gfda or is_fda or is_high2g_new or is_metro))
         self.unwrap.setItemText(self.unwrap.findData('exe'),
-                               'GFDA连续相位展开' if is_gfda else 'EXE连续频段展开')
-        if is_gfda:
+                               '原厂峰双向展开' if is_fda else 'GFDA连续相位展开' if is_gfda else 'EXE连续频段展开')
+        self.unwrap.setItemText(self.unwrap.findData('unwrap1'), '原厂峰双向展开' if is_fda else 'unwrap1')
+        if is_gfda or is_high2g_new:
             self.unwrap.setCurrentIndex(self.unwrap.findData('exe'))
-        self.unwrap.setToolTip('GFDA 使用实际坐标频谱的连续相位展开。' if is_gfda else '')
-        self.step_size.setToolTip('预期每帧的扫描位移；GFDA 以此建立长度尺度，再估计实际步进。' if is_gfda else '')
+        self.unwrap.setToolTip('普通FDA按原厂主峰双向展开连续功率带。' if is_fda else
+                               'GFDA 使用实际坐标频谱的连续相位展开。' if is_gfda else '')
+        self.fixed_k0.setEnabled(not (is_fda or is_metro or is_gfda1 or is_source_model))
+        self.fixed_k0.setToolTip('LG-JPR v0.2内部学习载频，不接受手动K0。' if self.analysis_method.currentData() == 'lg_jpr_v02' else 'LG使用GFDA-1自动建立初始尺度。' if is_source_model else '普通FDA自动平均有效像素峰频率。' if is_fda else '')
+        if is_antivib:
+            self.fixed_k0.setToolTip('Antivib通过完整实测光谱约束直接重建，无需公共K0。')
+        if is_bridge:
+            rule = '功率谱主瓣重心' if self.analysis_method.currentData() == CENTROID else 'High 2G 插值峰均值'
+            self.fixed_k0.setToolTip(f'填 0 按全帧{rule}自动计算，也可输入光学 K0（rad/μm）。')
+        self.step_size.setToolTip('预期每帧的扫描位移，用于建立长度尺度，再估计扫描修正。' if is_gfda or is_source_model else '')
         if hasattr(self, 'step_size_label'):
-            self.step_size_label.setText('名义扫描步长（μm）' if is_gfda else '步长 um')
+            self.step_size_label.setText('名义扫描步长（μm）' if is_gfda or is_source_model else '步长（μm）')
         if hasattr(self, 'gfda_controls'):
+            self.gfda_controls.set_internal_calibration(is_gfda1)
             self.gfda_controls.setVisible(is_gfda)
-        self.expand_active_range_checkbox.setEnabled(not is_gfda)
-        self.active_range_left_expansion_frames.setEnabled(not is_gfda)
-        self.active_range_right_expansion_frames.setEnabled(not is_gfda)
-        self.window_size.setEnabled(True)
+        self.gfda_1_controls.setVisible(is_gfda1)
+        if hasattr(self, 'fda_controls'):
+            self.fda_controls.setVisible(is_fda)
+            self.fda_controls.setEnabled(is_fda)
+        self.high2g_new_controls.setVisible(is_high2g_new)
+        self.metro_controls.set_mode(str(self.analysis_method.currentData()))
+        self.metro_controls.setVisible(is_metro)
+        self.high2g64_auto_band.setVisible(is_high2g64)
+        for control in (self.expand_active_range_checkbox, self.active_range_left_expansion_frames,
+                        self.active_range_right_expansion_frames):
+            control.setVisible(not uses_pixel_window)
+            if hasattr(self, '_algorithm_form'):
+                label = self._algorithm_form.labelForField(control)
+                if label is not None:
+                    label.setVisible(not uses_pixel_window)
+        self.active_range_summary.setVisible(not uses_pixel_window)
+        self.expand_active_range_checkbox.setEnabled(not (is_gfda or uses_pixel_window))
+        expand_enabled = self.expand_active_range_checkbox.isChecked() and not (is_gfda or uses_pixel_window)
+        self.active_range_left_expansion_frames.setEnabled(expand_enabled)
+        self.active_range_right_expansion_frames.setEnabled(expand_enabled)
+        self.window_size.setEnabled(not (is_fda or uses_strict_band or is_metro))
+        name='high2g-new' if self.analysis_method.currentData() == 'high2g-new' else 'High2G-64'
+        self.window_size.setToolTip(f'{name}按严格功率门限自动扩展连续频带，忽略左右点数。' if uses_strict_band else
+                                   '普通FDA按功率门限取主峰连续频带，忽略左右点数。' if is_fda else '')
+        self.window_size.blockSignals(True)
+        if is_fda or uses_strict_band:
+            if not hasattr(self, '_fda_previous_window_size'):
+                self._fda_previous_window_size = self.window_size.value()
+            self.window_size.setSpecialValueText('自动连续功率带')
+            self.window_size.setValue(self.window_size.minimum())
+        elif hasattr(self, '_fda_previous_window_size'):
+            self.window_size.setSpecialValueText('')
+            self.window_size.setValue(self._fda_previous_window_size)
+            del self._fda_previous_window_size
+        self.window_size.blockSignals(False)
         self._refresh_result_tabs()
         if hasattr(self, "analysis_mode_label"):
-            method = str(self.analysis_method.currentData()).strip().lower()
-            label = {"normal":"Normal", "high":"High", "high1g":"High1G", "high2g":"High 2G", "gfda":"GFDA"}[method]
+            label = self.analysis_method.currentText()
             auto_k0_label = "计算公共 K0"
             self.analysis_mode_label.setText(label)
+            self.analysis_mode_label.setVisible(self._result is None or
+                self._result.extras.get('analysis_method') == self.analysis_method.currentData())
             self.auto_k0_button.setText(auto_k0_label)
         self._update_sampling_mode_ui()
         self._refresh_step_states()
         if self._result is not None:
+            self._refresh_result_identity()
             self._update_diagnostic_summary(self._result)
+
+    def _result_method_label(self, result: AnalysisResult) -> str:
+        """结果归属以计算快照为准，不能用当前下拉框替旧结果命名。"""
+        method = result.extras.get("analysis_method")
+        if method in BRIDGE_MODES:
+            return BRIDGE_MODES[method]
+        index = self.analysis_method.findData(method)
+        return self.analysis_method.itemText(index) if index >= 0 else "未记录工作流"
+
+    def _refresh_result_identity(self) -> None:
+        """保留可导出的旧结果，同时明确提示切换方法后需要重新计算。"""
+        if self._result is None:
+            return
+        label = self._result_method_label(self._result)
+        if self._result.extras.get("analysis_method") == self.analysis_method.currentData():
+            self.status_label.setText(f"分析完成（结果：{label}）")
+        else:
+            selected = self.analysis_method.currentText()
+            self.status_label.setText(f"预览为 {label} 结果；重新分析后更新为 {selected}")
 
     def _invalidate_gfda_preview(self) -> None:
         """校正路径变更只使预览缓存失效，已有结果仍由原快照解释。"""
         self._auto_k0_result = None
         self._refresh_step_states()
+
+    def _invalidate_fda_preview(self) -> None:
+        """FDA配置改变后重新计算预览；已显示结果仍保留原分析快照。"""
+        self._auto_k0_result = None
+        self._mark_algorithm_configured()
+        self._refresh_step_states()
+
+    def _add_high2g_controls(self, layout: QVBoxLayout) -> None:
+        self.antivib_controls = QWidget(self)
+        antivib_form = QFormLayout(self.antivib_controls)
+        antivib_title = QLabel('Antivib 空间网格')
+        antivib_title.setObjectName('SectionTitle')
+        antivib_form.addRow(antivib_title)
+        self.antivib_spatial_stride = QSpinBox(self)
+        self.antivib_spatial_stride.setRange(1, 256)
+        self.antivib_spatial_stride.setValue(DEFAULT_SPATIAL_STRIDE)
+        antivib_form.addRow('空间采样间隔（像素）', self.antivib_spatial_stride)
+        note = QLabel('默认间隔32沿用已验证网格；1表示全像素。保留全部时间帧，结果按采样网格输出，不插值回填。超过工作预算时会提示调整间隔。无需计算公共K0。')
+        note.setWordWrap(True)
+        antivib_form.addRow(note)
+        self.antivib_spatial_stride.valueChanged.connect(self._high2g_config_changed)
+        layout.addWidget(self.antivib_controls)
+        self.gfda_1_controls = Gfda1Controls(self)
+        self.gfda_1_controls.set_step(float(self.step_size.value()))
+        self.gfda_1_controls.changed.connect(self._high2g_config_changed)
+        self.step_size.valueChanged.connect(self.gfda_1_controls.set_step)
+        layout.addWidget(self.gfda_1_controls)
+        self.high2g64_auto_band = QCheckBox('自动连续功率带（High2G-64）', self)
+        self.high2g64_auto_band.setChecked(True)
+        self.high2g64_auto_band.setToolTip('关闭后按Normal的主峰左右点数拟合，邻点只要求功率非零。')
+        self.high2g64_auto_band.toggled.connect(self._high2g_config_changed)
+        layout.addWidget(self.high2g64_auto_band)
+        self.high2g_new_controls = High2GNewControls(self)
+        self.high2g_new_controls.changed.connect(self._high2g_config_changed)
+        layout.addWidget(self.high2g_new_controls)
+        self.metro_controls = MetroControls(self)
+        self.metro_controls.changed.connect(self._high2g_config_changed)
+        layout.addWidget(self.metro_controls)
+
+    def _high2g_config_changed(self) -> None:
+        # 新配置改变K0候选与拟合；已有结果诊断仍使用运行时冻结的参数。
+        self._auto_k0_result = None
+        self._update_analysis_mode_ui()
+        self._mark_algorithm_configured()
 
     def _update_diagnostic_summary(self, result: AnalysisResult) -> None:
         """
@@ -1820,6 +1421,32 @@ class MainWindow(QMainWindow):
         这个摘要默认不挂在主界面上，但保留函数可以让后续需要时直接复用。
         """
         if self._diagnostic_summary is None:
+            return
+        if result.extras.get('analysis_method') in BRIDGE_MODES:
+            extra = result.extras
+            scale = '手动' if extra['k0_source'] == 'manual' else '自动'
+            state = '已收敛' if extra['bridgev2_converged'] else '未收敛，' + extra['bridgev2_termination']
+            lines = [self._result_method_label(result), f"{scale} K0  {result.k0_value:.6f} rad/μm",
+                     f"光谱幅值权重指数  {extra['bridgev2_gauge_power']}",
+                     f"联合拟合  {state}（{extra['bridgev2_iterations']} 次评估）",
+                     f"观测支持  {np.count_nonzero(extra['bridgev2_support'])} / {extra['frame_count']} 帧",
+                     f"有效高度  {np.isfinite(result.h_prime).sum():,} / {result.h_prime.size:,} 像素",
+                     f"饱和像素  {extra['bridgev2_saturated']:,}"]
+            if extra['bridgev2_bridged']:
+                lines.append('条纹分段，跨暗区高度依赖名义步长。')
+            self._diagnostic_summary.setPlainText('\n'.join(lines))
+            return
+        if result.extras.get('analysis_method') == 'sfv4':
+            info = result.extras['sfv4_calibration']
+            selection = info['selection']
+            model = {'velocity':'区间速度','spectral_spatial':'空间相移'}[selection['model']]
+            lines = ['SF-V4', f"完整扫描  {result.extras['frame_count']} 帧",
+                     f'有效高度  {info["finite_pixels"]:,} / {result.h_prime.size:,} 像素',
+                     f'扫描轨迹  {model}']
+            if 'deviance' in selection:
+                v, s = selection['deviance']
+                lines.append(f'留帧计数偏差  区间速度 {v:.6f}  ·  空间相移 {s:.6f}')
+            self._diagnostic_summary.setPlainText('\n'.join(lines))
             return
         delta = np.asarray(result.h, dtype=np.float32) - np.asarray(result.h_prime, dtype=np.float32)
         finite_delta = delta[np.isfinite(delta)]
@@ -1861,9 +1488,9 @@ class MainWindow(QMainWindow):
             if key in result.extras
         ]
         analysis_method = str(result.extras.get("analysis_method", "unknown"))
-        result_label = {"normal":"Normal斜率高度", "high":"High精细高度", "high1g":"High1G级次校正高度", "high2g":"High 2G连接高度", "gfda":"GFDA抗振高度"}.get(analysis_method,analysis_method)
+        result_label = {**{mode:f"{name}高度" for mode,name in ANTIVIB_MODES.items()}, "normal":"Normal斜率高度", "high":"High精细高度", "high1g":"High1G级次校正高度", "high2g":"High 2G连接高度", "high2g-new":"high2g-new连接高度", "high2g-64":"High2G-64连接高度", "gfda":"GFDA抗振高度", "gfda_1":"GFDA-1抗振高度", "lg":"LG共享互谱高度", "lg_jpr_v02":"LG-JPR v0.2高度", "fda":"普通FDA级次校正高度"}.get(analysis_method,analysis_method)
         lines = [
-            f"结果模型: h（斜率高度） / h_prime（{result_label}） / phi0（k0处相位）",
+            f"结果模型: h（{result.extras.get('height_role', '斜率高度')}） / h_prime（{result_label}） / phi0（{result.extras.get('phase_role', 'k0处相位')}）",
             f"工作流: {analysis_method}",
             "中间图层: " + (", ".join(available_maps) if available_maps else "无"),
             f"h 形状: {result.h.shape}",
@@ -1879,7 +1506,24 @@ class MainWindow(QMainWindow):
             confidence = np.asarray(result.extras['scan_step_confidence'])
             lines.extend([f"GFDA：已执行，扫描参考 K0={result.extras['gfda_scan_k0']:.6f}",
                           f"观测步进：{np.count_nonzero(confidence)}/{len(confidence)}；包络外尾部为名义延拓",
-                          "校正坐标：一次三点平滑；实际频谱未重采样强度"])
+                          "使用恢复扫描坐标；干涉帧强度未重采样"])
+        if analysis_method in ANTIVIB_MODES:
+            lines.extend([f"算法：{result.extras.get('antivib_name', ANTIVIB_MODES[analysis_method])}；内部版本：{result.extras.get('antivib_version', '-')}",
+                f"后端：{result.extras.get('antivib_backend', '-')}",
+                f"空间采样间隔：{result.extras.get('antivib_spatial_stride', 1)}；原始尺寸：{result.extras.get('antivib_source_shape', '-')}；输出为采样网格",
+                '保留全部时间帧；轨迹为模型估计；无需公共K0；无独立粗高度和像素相位输出'])
+        if analysis_method == 'lg':
+            decisions = result.extras['lg_decisions']
+            lines.extend([f"LG共享谱审核：{decisions['spectrum_accepted']}；额外运动审核：{decisions['motion_accepted']}",
+                          '最终高度按全部原始像素独立恢复；phi0为GFDA-1初始化相位'])
+        if analysis_method == 'gfda_1':
+            lines.extend([f"初始前端：{result.extras['gfda_1_frontend']}",
+                          f"非均匀频谱范围：{result.extras['gfda_1_spectrum_mode']}；N={result.extras['gfda_1_fft_length']}",
+                          f"最终相位拟合：{result.extras['gfda_1_fit_mode']}；仅在可靠区间及前后各10帧估计步进；累计坐标不平滑"])
+        if analysis_method == 'fda' and 'fda_phase_bias_rad' in result.extras:
+            lines.extend([f"全场相偏：{result.extras['fda_phase_bias_rad']:.6f} rad",
+                          f"共同位置偏差：{result.extras['fda_average_gap_nm']:.6f} nm",
+                          f"条纹周期：{result.extras['height_period_nm']:.6f} nm"])
         self._diagnostic_summary.setPlainText("\n".join(lines))
 
     def _draw_optional_diagnostic_map(self, result: AnalysisResult, key: str, canvas: HeatmapCanvas, title: str) -> None:
@@ -1919,6 +1563,12 @@ class MainWindow(QMainWindow):
             str(self.analysis_method.currentData()), float(self.step_size.value()),
             int(self.window_size.value()), str(self.unwrap.currentData()),
             str(calibration_path), calibration_stamp,
+            self.fda_controls.config() if self.analysis_method.currentData() == 'fda' else None,
+            self.high2g_new_controls.config() if self.analysis_method.currentData() == 'high2g-new' else None,
+            self.high2g64_auto_band.isChecked() if self.analysis_method.currentData() == 'high2g-64' else None,
+            self.metro_controls.options() if self.analysis_method.currentData() in {'gfda-metro', 'modelfit', 'originmodelfit'} else None,
+            self.gfda_1_controls.config() if self.analysis_method.currentData() == 'gfda_1' else None,
+            self.antivib_spatial_stride.value() if self.analysis_method.currentData() in ANTIVIB_MODES else None,
         )
 
     def _extract_active_range_pair(self, payload: object) -> tuple[int, int] | None:
@@ -1936,6 +1586,8 @@ class MainWindow(QMainWindow):
 
     def _cached_active_range_for_current_source(self) -> tuple[int, int] | None:
         """若公共 K0 缓存仍匹配当前数据源，则返回已确认的有效帧范围。"""
+        if self.analysis_method.currentData() in {'sfv4', *BRIDGE_MODES, 'high2g-64', 'high2g-new', 'gfda_1', 'lg', 'lg_jpr_v02', *ANTIVIB_MODES, 'gfda-metro', 'modelfit', 'originmodelfit'}:
+            return None
         if not isinstance(self._auto_k0_result, dict):
             return None
         if self._auto_k0_result.get("_source_key") != self._current_source_key():
@@ -1993,7 +1645,7 @@ class MainWindow(QMainWindow):
             folder = Path(folder_text)
         workflow = str(self.analysis_method.currentData())
         fixed_k0_value = float(self.fixed_k0.value())
-        fixed_k0 = fixed_k0_value if self._manual_common_k0 and fixed_k0_value > 0.0 else None
+        fixed_k0 = fixed_k0_value if workflow not in {'sfv4', 'fda', 'gfda_1', 'lg', 'lg_jpr_v02', *ANTIVIB_MODES, 'gfda-metro', 'modelfit', 'originmodelfit'} and self._manual_common_k0 and fixed_k0_value > 0.0 else None
         
         sampling_mode = str(self.sampling_mode.currentData())
         scan_log_path = None
@@ -2014,15 +1666,21 @@ class MainWindow(QMainWindow):
             window_alpha=0.5,
             zero_padding_mode=str(self.analysis_zero_padding_mode.currentData()),
             data_source=data_source,
-            image_intensity_mode=str(self.image_intensity_mode.currentData()) if data_source == "image_folder" else "legacy_8bit",
+            image_intensity_mode=str(self.image_intensity_mode.currentData()) if data_source == "image_folder" else ("mono12_uint16" if workflow in {'sfv4', *BRIDGE_MODES, *ANTIVIB_MODES} else "legacy_8bit"),
             mat_path=mat_path,
             analysis_method=workflow,
-            gfda_calibration_path=self.gfda_controls.calibration_path if workflow == 'gfda' else None,
+            antivib_spatial_stride=int(self.antivib_spatial_stride.value()),
+            gfda_calibration_path=self.gfda_controls.calibration_path if workflow in {'gfda', 'gfda-metro'} else None,
+            fda_config=self.fda_controls.config(),
+            high2g_new_config=self.high2g_new_controls.config(),
+            metro_options=self.metro_controls.options(),
+            gfda_1_config=self.gfda_1_controls.config(),
+            high2g64_auto_band=self.high2g64_auto_band.isChecked(),
             sampling_mode=sampling_mode,
             scan_log_path=scan_log_path,
             sample_positions_um=None,
             active_range=self._cached_active_range_for_current_source(),
-            expand_active_range=bool(self.expand_active_range_checkbox.isChecked()),
+            expand_active_range=workflow not in {'sfv4', *BRIDGE_MODES, 'high2g-64', 'high2g-new', 'gfda_1', 'lg', 'lg_jpr_v02', *ANTIVIB_MODES, 'gfda-metro', 'modelfit', 'originmodelfit'} and bool(self.expand_active_range_checkbox.isChecked()),
             active_range_left_expansion_frames=int(self.active_range_left_expansion_frames.value()),
             active_range_right_expansion_frames=int(self.active_range_right_expansion_frames.value()),
         )
@@ -2067,7 +1725,9 @@ class MainWindow(QMainWindow):
 
         self._result = None
         self._analysis_cube = None
+        self._analysis_full_cube = None
         self.gfda_controls.set_result({})
+        self.metro_controls.set_result(None)
         self._analysis_params = params
         self.export_text_button.setEnabled(False)
         self.export_figures_button.setEnabled(False)
@@ -2075,7 +1735,11 @@ class MainWindow(QMainWindow):
         self.log.clear()
         self._set_active_range_display(params.active_range)
         self.status_label.setText("正在分析")
-        self._set_preview_stage(3)
+        self.readout_group.hide()
+        self.empty_title.setText("正在重建")
+        self.empty_description.setText(self.analysis_method.currentText())
+        self.empty_choose.hide()
+        self.result_content_stack.setCurrentIndex(0)
         self._set_running_state(True)
 
         self._thread = QThread(self)
@@ -2127,23 +1791,26 @@ class MainWindow(QMainWindow):
                 return
             scan_log_path = Path(scan_log_text)
 
-        dialog = AutoK0Dialog(self)
-        if dialog.exec() != QDialog.Accepted:
-            return
-        settings = dialog.values()
+        # 两种 BridgeV2 都使用全部有效像素，候选比例不会参与计算。
+        if workflow in BRIDGE_MODES:
+            candidate_ratio = 1.0
+        else:
+            dialog = AutoK0Dialog(self)
+            if dialog.exec() != QDialog.Accepted:
+                return
+            candidate_ratio = float(dialog.values()["candidate_ratio"])
 
         self.progress.setValue(0)
         self.log.clear()
         self._set_active_range_display(None)
         self.status_label.setText("正在自动估计 K0")
-        self._set_preview_stage(1)
         self._set_running_state(True)
 
         self._thread = QThread(self)
         self._k0_worker = GlobalK0Worker(
             folder=folder_path,
             step_size=float(self.step_size.value()),
-            candidate_ratio=float(settings["candidate_ratio"]),
+            candidate_ratio=candidate_ratio,
             # 预览参数与正式分析均固定为实际帧数矩形窗。
             window_name=str(self.analysis_window_name.currentData()),
             window_alpha=0.5,
@@ -2152,12 +1819,17 @@ class MainWindow(QMainWindow):
             active_range_left_expansion_frames=int(self.active_range_left_expansion_frames.value()),
             active_range_right_expansion_frames=int(self.active_range_right_expansion_frames.value()),
             data_source=data_source,
-            image_intensity_mode=str(self.image_intensity_mode.currentData()) if data_source == "image_folder" else "legacy_8bit",
+            image_intensity_mode=str(self.image_intensity_mode.currentData()) if data_source == "image_folder" else ("mono12_uint16" if workflow in {*BRIDGE_MODES, *ANTIVIB_MODES} else "legacy_8bit"),
             mat_path=mat_path,
             sampling_mode=sampling_mode,
             scan_log_path=scan_log_path,
             analysis_method=workflow,
-            gfda_calibration_path=self.gfda_controls.calibration_path if workflow == 'gfda' else None,
+            gfda_calibration_path=self.gfda_controls.calibration_path if workflow in {'gfda', 'gfda-metro'} else None,
+            fda_config=self.fda_controls.config(),
+            high2g_new_config=self.high2g_new_controls.config(),
+            metro_options=self.metro_controls.options(),
+            gfda_1_config=self.gfda_1_controls.config(),
+            high2g64_auto_band=self.high2g64_auto_band.isChecked(),
             window_size=int(self.window_size.value()),
             fitting_method=str(self.fitting.currentData()),
             unwrap_method=str(self.unwrap.currentData()),
@@ -2318,7 +1990,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         """关闭主窗口前停止 PyVista 渲染并释放 VTK/OpenGL 资源。"""
-        for page_name in ('plane_analysis_page', 'step_analysis_page'):
+        for page_name in ('plane_analysis_page', 'step_analysis_page', 'comparison_analysis_page'):
             page = getattr(self, page_name, None)
             if page is not None and page._analysis_thread is not None:
                 page.status_label.setText('分析仍在运行，请等待完成后再关闭窗口。')
@@ -2333,7 +2005,14 @@ class MainWindow(QMainWindow):
             if canvas is not None and hasattr(canvas, "shutdown"):
                 canvas.shutdown()
         self.gfda_controls.close_diagnostics()
-        for page_name in ("plane_analysis_page", "step_analysis_page"):
+        self.metro_controls.close_diagnostics()
+        if getattr(self, "_model_pixel_window", None) is not None:
+            self._model_pixel_window.close()
+        if getattr(self, "_jpr_pixel_window", None) is not None:
+            self._jpr_pixel_window.close()
+        if getattr(self, "_antivib_pixel_window", None) is not None:
+            self._antivib_pixel_window.close()
+        for page_name in ("plane_analysis_page", "step_analysis_page", "comparison_analysis_page"):
             page = getattr(self, page_name, None)
             if page is not None and hasattr(page, "shutdown"):
                 page.shutdown()
@@ -2341,7 +2020,7 @@ class MainWindow(QMainWindow):
 
     def _toggle_high2g_diagnostics(self) -> None:
         """仅在用户请求时创建并绘制诊断图，每次新结果默认关闭。"""
-        if not self._is_high2g_mode() or self._result is None or self._result.extras.get("analysis_method") not in {"high2g", "gfda"}:
+        if not self._is_high2g_mode() or self._result is None or self._result.extras.get("analysis_method") not in {"high2g", "high2g-new", "high2g-64", "gfda", "gfda_1", "gfda-metro"}:
             return
         if not self._high2g_diagnostics_visible:
             if not self._high2g_diagnostics_ready:
@@ -2413,24 +2092,48 @@ class MainWindow(QMainWindow):
             if jobs is not None:
                 jobs.cancel()
         self._result = analysis_result
+        self.readout_group.show()
+        self.analysis_mode_label.setVisible(analysis_result.extras.get('analysis_method') == self.analysis_method.currentData())
+        self.k0_summary.setVisible(bool(np.isfinite(analysis_result.k0_value)) and self.analysis_method.currentData() not in {'sfv4', *ANTIVIB_MODES})
         self.gfda_controls.set_result(analysis_result.to_mapping())
+        self.metro_controls.set_result(analysis_result)
         if np.isfinite(analysis_result.k0_value):
             self._show_automatic_common_k0(analysis_result.k0_value)
             self.auto_k0_value_label.setText(f"{analysis_result.k0_value:.6f}")
         self._analysis_cube = self._worker.last_cube if self._worker is not None else None
+        self._analysis_full_cube = (self._worker.last_full_cube if self._worker is not None
+            and analysis_result.extras.get('analysis_method') == 'high2g-new' else None)
+        self._update_gfda_previews()
         self.result_content_stack.setCurrentWidget(self.tabs)
-        self.status_label.setText("分析完成")
+        self._refresh_result_identity()
         self.export_text_button.setEnabled(True)
         self.export_figures_button.setEnabled(True)
-        self.h_prime_canvas.draw_map(analysis_result.h_prime, "height_prime")
-        self.h_canvas.draw_map(analysis_result.h, "Height")
-        self.phi0_canvas.draw_map(self._convert_map_for_display("phi0", analysis_result.phi0), "Phase Profile (cycles)")
+        result_method = self._result_method_label(analysis_result)
+        grid_note = (f"；空间间隔{analysis_result.extras.get('antivib_spatial_stride',1)}，采样网格"
+                     if analysis_result.extras.get('analysis_method') in ANTIVIB_MODES else '')
+        self.h_prime_canvas.draw_map(analysis_result.h_prime, f"重建高度 · {result_method}{grid_note}")
+        bridge = analysis_result.extras.get('analysis_method') in BRIDGE_MODES
+        if bridge:
+            self.k0_canvas.draw_spectrum(analysis_result.extras['bridgev2_k_axis'],
+                analysis_result.extras['bridgev2_spectrum'], analysis_result.k0_index,
+                f'{result_method} 联合拟合光谱幅值', k0_value=analysis_result.k0_value)
+        elif analysis_result.extras.get('analysis_method') != 'sfv4':
+            self.h_canvas.draw_map(analysis_result.h, str(analysis_result.extras.get("height_role", "Height")))
+            self.phi0_canvas.draw_map(self._convert_map_for_display("phi0", analysis_result.phi0),
+            "无独立像素相位输出" if analysis_result.extras.get('analysis_method') in {'lg_jpr_v02', *ANTIVIB_MODES} else
+            "LG初始化相位 (cycles)" if analysis_result.extras.get('analysis_method') == 'lg' else
+            "模型拟合相位 (cycles)" if analysis_result.extras.get("model_applied") else "Phase Profile (cycles)")
         self._high2g_diagnostics_visible = False
         self.high2g_diagnostics_button.setText("显示额外诊断图")
         self._refresh_result_tabs()
-        self._pending_surface_tabs = {"surface", "h_prime_surface", "comparison"}
+        if analysis_result.extras.get('analysis_method') in {'sfv4', *ANTIVIB_MODES}:
+            self.tabs.setCurrentWidget(self._plot_tabs['h_prime'])
+            self.auto_k0_value_label.setText('无需公共K0')
+        if bridge:
+            self.tabs.setCurrentWidget(self._plot_tabs['h_prime'])
+        self._pending_surface_tabs = ({"h_prime_surface"} if bridge or analysis_result.extras.get("analysis_method") == "sfv4"
+                                      else {"surface", "h_prime_surface", "comparison"})
         self._render_pending_surface_tab(self.tabs.currentIndex())
-        self._set_preview_stage(4)
         self._update_diagnostic_summary(analysis_result)
         self._set_active_range_display(self._extract_active_range_pair(analysis_result.extras.get("active_range")))
         self._refresh_step_states()
@@ -2461,6 +2164,7 @@ class MainWindow(QMainWindow):
         """处理公共 K0 成功结果并刷新相关 UI。"""
         result["_source_key"] = self._current_source_key()
         self._auto_k0_result = result
+        self.k0_summary.setVisible(True)
         active_range = self._extract_active_range_pair(result.get("active_range"))
         self._set_active_range_display(active_range)
         # 主动请求自动计算成功后，采用新结果；计算失败不改动手动值。
@@ -2472,16 +2176,24 @@ class MainWindow(QMainWindow):
         self.auto_k0_window_label.setText(str(result["window_name"]))
         self.auto_k0_pad_label.setText(str(result.get("zero_padding_mode", "-")))
         self.auto_k0_candidates_label.setText(str(int(result["candidate_count"])))
-        self.k0_canvas.draw_spectrum(result["k_axis"], result["spectrum"], int(result["peak_index"]), "公共 K0（有效像素插值峰均值）", k0_value=float(result["k0_value"]))
+        spectrum_title = ('LG-JPR v0.2初始化载频（联合拟合前）'
+            if result.get('analysis_method') == 'lg_jpr_v02' else "公共 K0（有效像素插值峰均值）")
+        if result.get('analysis_method') in BRIDGE_MODES:
+            mode = result['analysis_method']
+            rule = '功率谱主瓣重心' if mode == CENTROID else '有效像素插值峰均值'
+            spectrum_title = f'{BRIDGE_MODES[mode]} · {rule}'
+        self.k0_canvas.draw_spectrum(result["k_axis"], result["spectrum"], int(result["peak_index"]), spectrum_title, k0_value=float(result["k0_value"]))
         self.result_content_stack.setCurrentWidget(self.tabs)
         self.tabs.setCurrentWidget(self.k0_tab)
         self.status_label.setText("公共 K0 已就绪")
-        self._set_preview_stage(2)
         self._refresh_step_states()
         self._append_log(f"公共 K0 = {float(result['k0_value']):.6f}")
 
     def _mark_common_k0_manual(self, value: float) -> None:
         self._manual_common_k0 = value > 0
+        if self.analysis_method.currentData() in BRIDGE_MODES:
+            self.fixed_k0.setToolTip('手动光学 K0（rad/μm），设为 0 恢复全帧自动计算。')
+            return
         self.fixed_k0.setToolTip("手动公共K0：High1G / High 2G / GFDA 使用此值；GFDA 同时据此建立扫描尺度，设为0恢复自动。" if value > 0 else "自动统计有效像素的公共K0。")
 
     def _show_automatic_common_k0(self, value: float) -> None:
@@ -2505,6 +2217,32 @@ class MainWindow(QMainWindow):
         x = max(0, min(x, self._analysis_cube.shape[1] - 1))
         y = max(0, min(y, self._analysis_cube.shape[0] - 1))
 
+        if self._result is not None and self._result.extras.get('analysis_method') in {'sfv4', *BRIDGE_MODES, *ANTIVIB_MODES}:
+            from app.gui.antivib_diagnostics import AntivibPixelWindow
+            if getattr(self, '_antivib_pixel_window', None) is None:
+                self._antivib_pixel_window = AntivibPixelWindow(self)
+                self._antivib_pixel_window.coordinates_changed.connect(self._handle_pixel_coordinates)
+            self._antivib_pixel_window.update_model(self._analysis_cube,self._result,x,y,layer)
+            self._present_aux_window(self._antivib_pixel_window)
+            return
+
+        if self._result is not None and self._result.extras.get('analysis_method') == 'lg_jpr_v02':
+            from app.gui.jpr_diagnostics import JprPixelWindow
+            if getattr(self, '_jpr_pixel_window', None) is None:
+                self._jpr_pixel_window = JprPixelWindow(self)
+                self._jpr_pixel_window.coordinates_changed.connect(self._handle_pixel_coordinates)
+            self._jpr_pixel_window.update_model(self._analysis_cube,self._result,x,y,layer)
+            self._present_aux_window(self._jpr_pixel_window)
+            return
+
+        if self._result is not None and self._result.extras.get('model_applied'):
+            if getattr(self, '_model_pixel_window', None) is None:
+                self._model_pixel_window = ModelPixelWindow(self)
+                self._model_pixel_window.coordinates_changed.connect(self._handle_pixel_coordinates)
+            self._model_pixel_window.update_model(self._analysis_cube, self._result, x, y, layer)
+            self._present_aux_window(self._model_pixel_window)
+            return
+
         global_k0_value = None
         if self._result is not None:
             if isinstance(self._result, AnalysisResult):
@@ -2520,15 +2258,19 @@ class MainWindow(QMainWindow):
 
         analysis = build_pixel_analysis(
             intensity_data=self._analysis_cube,
+            analysis_method=self._analysis_params.analysis_method,
             x=x,
             y=y,
             step_size=self._analysis_params.step_size,
-            start_height=self._analysis_params.start_height + ((self._analysis_params.active_range[0] - 1) * self._analysis_params.step_size if self._analysis_params.active_range is not None and self._analysis_params.sample_positions_um is None else 0.0),
+            start_height=self._analysis_params.start_height + ((self._analysis_params.active_range[0] - 1) * self._analysis_params.step_size if self._analysis_params.analysis_method != 'fda' and self._analysis_params.active_range is not None and self._analysis_params.sample_positions_um is None else 0.0),
             unwrap_method=self._analysis_params.unwrap_method,
             window_size=self._analysis_params.window_size,
             fitting_method=self._analysis_params.fitting_method,
             global_k0_value=global_k0_value,
             maximum_scan_value=4095.0 if self._analysis_params.image_intensity_mode == "mono12_uint16" else 255.0,
+            fda_config=self._analysis_params.fda_config,
+            high2g_new_config=self._analysis_params.high2g_new_config,
+            high2g64_auto_band=self._analysis_params.high2g64_auto_band,
             sample_positions_um=self._analysis_params.sample_positions_um,
             gfda_result=(self._result.to_mapping() if self._result is not None
                          and self._result.extras.get('gfda_applied') else None),
@@ -2540,7 +2282,8 @@ class MainWindow(QMainWindow):
             payload=analysis,
             layer_name=layer,
             fitting_method=self._analysis_params.fitting_method,
-            unwrap_method=self._analysis_params.unwrap_method,
+            unwrap_method='原厂峰双向展开' if self._analysis_params.analysis_method == 'fda' else self._analysis_params.unwrap_method,
+            gfda_applied=bool(self._result is not None and self._result.extras.get('gfda_applied')),
         )
 
     def _handle_profile_click(self, layer: str, payload: dict[str, float]) -> None:
@@ -2605,6 +2348,9 @@ class MainWindow(QMainWindow):
 
     def _handle_failed(self, message: str) -> None:
         """处理分析失败：更新状态、弹窗并记录日志。"""
+        self.empty_title.setText("重建未完成")
+        self.empty_description.setText("检查运行日志中的原因，调整输入或参数后重新运行")
+        self.empty_choose.show()
         self.status_label.setText("分析失败")
         QMessageBox.critical(self, "分析失败", message)
         self._append_log(f"错误：{message}")
@@ -2626,6 +2372,20 @@ class MainWindow(QMainWindow):
             ("h_prime", "h_prime 数据"),
             ("phi0", "phi0 数据"),
         ]
+        if self._result.extras.get('analysis_method') in {'sfv4', *BRIDGE_MODES}:
+            options = [('h_prime', self._result_method_label(self._result) + ' 原生高度（nm）'),
+                       ('scan_positions_raw_um', '名义扫描坐标（μm）'),
+                       ('scan_positions_used_um', '估计扫描坐标（μm）'),
+                       ('scan_step_used_um', '估计步长（μm）'),
+                       ('scan_position_correction_um', '扫描坐标修正（μm）')]
+        elif self._result.extras.get('analysis_method') in ANTIVIB_MODES:
+            options = [
+                ('h_prime', 'Antivib 最终高度（nm，采样网格）'),
+                ('scan_positions_raw_um', '名义扫描坐标（μm）'),
+                ('scan_positions_used_um', 'Antivib 恢复坐标（μm）'),
+                ('scan_step_used_um', 'Antivib 恢复步长（μm）'),
+                ('scan_position_correction_um', '扫描坐标修正（μm）'),
+            ]
         if self._result.extras.get('gfda_applied'):
             options.extend([
                 ('scan_positions_raw_um', '名义扫描坐标（μm）'),
@@ -2634,6 +2394,14 @@ class MainWindow(QMainWindow):
                 ('scan_step_used_um', 'GFDA 使用步进（μm）'),
                 ('scan_step_confidence', '扫描步进置信度'),
                 ('scan_phase_estimated_rad', '扫描相位步进（rad）'),
+                ('scan_position_correction_um', '扫描坐标修正（μm）'),
+            ])
+        if self._result.extras.get('model_applied'):
+            options.extend([
+                ('scan_positions_raw_um', '名义扫描坐标（μm）'),
+                ('scan_positions_used_um', '模型使用坐标（μm）'),
+                ('scan_step_used_um', '模型使用步进（μm）'),
+                ('scan_step_confidence', '模型帧置信量（M项）'),
                 ('scan_position_correction_um', '扫描坐标修正（μm）'),
             ])
         dialog = ExportSelectionDialog(
@@ -2646,28 +2414,12 @@ class MainWindow(QMainWindow):
         selected_keys = dialog.selected_keys()
         if not selected_keys:
             return
-        default_filenames = {
-            "h": "h.txt",
-            "h_prime": "h_prime.txt",
-            "phi0": "phi0.txt",
-            "scan_positions_raw_um": "scan_positions_raw_um.txt",
-            "scan_positions_used_um": "scan_positions_used_um.txt",
-            "scan_positions_monotone_um": "scan_positions_monotone_um.txt",
-            "scan_step_raw_um": "scan_step_raw_um.txt",
-            "scan_step_used_um": "scan_step_used_um.txt",
-            "scan_step_monotone_um": "scan_step_monotone_um.txt",
-            "scan_step_reversal_mask": "scan_step_reversal_mask.txt",
-            "scan_position_correction_um": "scan_position_correction_um.txt",
-            "scan_step_confidence": "scan_step_confidence.txt",
-            "scan_phase_estimated_rad": "scan_phase_estimated_rad.txt",
-            "scan_positions_estimated_raw_um": "scan_positions_estimated_raw_um.txt",
-            "scan_positions_adaptive_correction_um": "scan_positions_adaptive_correction_um.txt",
-        }
+        session = AnalysisSession(self._analysis_params)
         display_names = dict(options)
         target_paths: dict[str, Path] = {}
         # 先逐个收集文件保存路径；只有所有目标都确认后才真正落盘，避免半途取消留下半套结果。
         for selected_key in selected_keys:
-            default_name = default_filenames.get(selected_key, f"{selected_key}.txt")
+            default_name = session.text_export_filename(self._result, selected_key)
             suggested_path = str(self._analysis_params.folder / default_name)
             save_path, _ = QFileDialog.getSaveFileName(
                 self,
@@ -2678,15 +2430,12 @@ class MainWindow(QMainWindow):
             if not save_path:
                 return
             target_paths[selected_key] = Path(save_path)
-        # 每次导出时基于保存下来的参数快照重建 session，避免依赖线程生命周期。
-        session = AnalysisSession(self._analysis_params)
         paths = session.export_text_results(
             self._result,
             self._analysis_params.folder,
             selected_keys=selected_keys,
             target_paths=target_paths,
         )
-        self._set_preview_stage(5)
         self._append_log(f"数据已导出：{', '.join(str(path) for path in paths.values())}")
 
     def _export_figures(self) -> None:
@@ -2700,6 +2449,12 @@ class MainWindow(QMainWindow):
             ("h_prime_3d", "h_prime 三维图"),
             ("phi0_2d", "phi0 二维图"),
         ]
+        if self._result.extras.get('analysis_method') in {'sfv4', *BRIDGE_MODES}:
+            label = self._result_method_label(self._result)
+            figure_options = [('h_prime_2d', label + ' 二维高度图'), ('h_prime_3d', label + ' 三维高度图')]
+        elif self._result.extras.get('analysis_method') in ANTIVIB_MODES:
+            figure_options = [('h_prime_2d', 'Antivib 最终高度二维图'),
+                              ('h_prime_3d', 'Antivib 最终高度三维图')]
         dialog = ExportSelectionDialog(
             "选择导出图片",
             figure_options,
@@ -2715,5 +2470,4 @@ class MainWindow(QMainWindow):
             return
         # 直接调用统一图片导出函数，让导出能力与线程 worker 解耦。
         paths = save_paper_figures(self._result, Path(folder), selected_keys=selected_keys)
-        self._set_preview_stage(5)
         self._append_log(f"图片已导出：{', '.join(str(path) for path in paths.values())}")

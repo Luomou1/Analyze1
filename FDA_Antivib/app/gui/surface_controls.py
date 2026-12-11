@@ -4,6 +4,7 @@ from PySide6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout,
 
 from app.core.surface_options import SurfaceOptions
 from app.gui.surface_zernike_controls import ZernikeControls
+from app.gui.surface_control_visibility import update_control_visibility
 
 
 class SurfaceControls(QWidget):
@@ -19,11 +20,13 @@ class SurfaceControls(QWidget):
             self.remove.addItem(label, value)
         if step:
             self.remove.addItem('三点调平（同层参考点）', 'Three Points')
+            self.remove.addItem('三区调平（A、B 同层参考区）', 'Three Regions')
         for name in ('Fixed Rad Sphere', 'Fixed Angle Cone', 'Variable Angle Cone'):
             self.remove.addItem(name, name)
         self.remove.addItem('泽尼克 Zernike Fringe', 'Zernike Fringe')
         self.remove.setCurrentIndex(0 if step else 2)
         form = self._group(layout, '形状与有效区域')
+        self._shape_form = form
         form.addRow('去除形状 Remove', self.remove)
         self.radius = QDoubleSpinBox(); self.radius.setSuffix(' mm'); self.radius.setDecimals(6)
         self.radius.setRange(-1e6,1e6)
@@ -62,6 +65,7 @@ class SurfaceControls(QWidget):
         form.addRow('补洞范围', self.fill_mode)
         form.addRow('最大孔洞（像素数）', self.fill_max)
         form = self._group(layout, '空间滤波')
+        self._filter_form = form
         self.filter_mode = QComboBox(); self.filter_mode.addItems(['Off', 'Low Pass', 'High Pass', 'Band Pass', 'Band Reject'])
         self.filter_type = QComboBox(); self.filter_type.addItems(['Average', 'Median', '2 Sigma', 'FFT Fixed', 'Gauss Spline', 'Robust Gauss Spline'])
         self.filter_type.addItems(['FFT Auto', 'Gauss Spline Auto', 'Robust Gauss Spline Auto'])
@@ -89,8 +93,8 @@ class SurfaceControls(QWidget):
         self.high_frequency.valueChanged.connect(lambda value: self._reciprocal(value, self.high_wavelength))
         self.low_wavelength.valueChanged.connect(lambda value: self._reciprocal(value, self.low_frequency))
         self.high_wavelength.valueChanged.connect(lambda value: self._reciprocal(value, self.high_frequency))
-        notice = QLabel('Auto 提供起始截止值，实际值随数据尺寸确定；请按测量目的检查结果。')
-        notice.setWordWrap(True); form.addRow(notice)
+        self.auto_notice = QLabel('Auto 提供起始截止值，实际值随数据尺寸确定；请按测量目的检查结果。')
+        self.auto_notice.setWordWrap(True); form.addRow(self.auto_notice)
         self.filter_trim.setToolTip('开启：仅保留窗口内全部点有效的位置；关闭：按有效邻点计算并保留原有效域。')
         for widget in (self.remove, self.trim_mode, self.filter_mode, self.filter_type, self.cutoff_shape, self.fill_mode, self.fill_method):
             widget.currentIndexChanged.connect(self._changed)
@@ -143,7 +147,6 @@ class SurfaceControls(QWidget):
         return form
 
     def _changed(self) -> None:
-        self.zernike.setVisible(self.remove.currentData() == 'Zernike Fringe')
         exe_fill = self.fill_method.currentData() == 'MetroPro EXE'
         self.fill_mode.setItemText(0, '原厂范围（含可补边界孔）' if exe_fill else '限面积内部孔')
         if exe_fill:
@@ -181,15 +184,18 @@ class SurfaceControls(QWidget):
             widget.setEnabled(enabled and fft and not automatic and self.filter_mode.currentText() != 'High Pass')
         self.fill_max.setEnabled(self.fill.isChecked() and self.fill_mode.currentData() == 0)
         self.spike_height.setEnabled(self.spikes.isChecked())
+        update_control_visibility(self)
         self.changed.emit()
 
     def options(self) -> SurfaceOptions:
+        # 隐藏的窗口参数不参与当前算法校验，界面保留原值供切回窗口滤波使用。
+        uses_window = self.filter_mode.currentText() != 'Off' and self.filter_type.currentText() in ('Average', 'Median', '2 Sigma')
         return SurfaceOptions(remove=str(self.remove.currentData()), trim=self.trim.value(),
             trim_mode=self.trim_mode.currentText(), min_area=self.min_area.value(), remove_spikes=self.spikes.isChecked(),
             spike_height=self.spike_height.value(), data_fill=self.fill.isChecked(),
             data_fill_max=self.fill_max.value(), data_fill_mode=self.fill_mode.currentData(),
             data_fill_method=self.fill_method.currentData(), filter_mode=self.filter_mode.currentText(),
-            filter_type=self.filter_type.currentText(), window_size=self.window.value(),
+            filter_type=self.filter_type.currentText(), window_size=self.window.value() if uses_window else SurfaceOptions().window_size,
             filter_trim=self.filter_trim.isChecked(), pixel_size_um=self.pixel_size.value(),
             low_frequency=self.low_frequency.value(), high_frequency=self.high_frequency.value(),
             cutoff_shape=self.cutoff_shape.currentText(),sphere_radius_mm=self.radius.value(),

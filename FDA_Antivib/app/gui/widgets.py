@@ -114,17 +114,17 @@ class StatusPill(QLabel):
 class SectionHeader(QWidget):
     """参数页标题与说明。"""
 
-    def __init__(self, title: str, description: str, parent: QWidget | None = None) -> None:
+    def __init__(self, title: str, description: str = "", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 4)
-        layout.setSpacing(3)
+        layout.setSpacing(4)
 
         title_label = QLabel(title)
         title_label.setObjectName("SectionTitle")
-        description_label = QLabel(description)
-        description_label.setObjectName("MutedLabel")
-        description_label.setWordWrap(True)
-
         layout.addWidget(title_label)
-        layout.addWidget(description_label)
+        if description:
+            description_label = QLabel(description)
+            description_label.setObjectName("MutedLabel")
+            description_label.setWordWrap(True)
+            layout.addWidget(description_label)

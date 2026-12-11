@@ -1,4 +1,4 @@
-"""以实际扫描坐标直接积分；频率网格和实际采样位置相互独立。"""
+"""在实际扫描坐标上联合求解频谱；频率网格与采样位置相互独立。"""
 from dataclasses import dataclass
 from collections.abc import Callable
 from typing import Final
@@ -8,6 +8,7 @@ from numpy.typing import NDArray
 
 from app.reconstruction.gfda_phase import GfdaError
 from app.reconstruction.spectrum import SpectrumResult
+from app.reconstruction.gfda_inverse import spectral_operator, source_bins
 
 FloatArray = NDArray[np.float64]
 ComplexArray = NDArray[np.complex128]
@@ -26,12 +27,9 @@ def quadrature(positions: FloatArray, step_um: float) -> FloatArray:
 def nonuniform_spectrum(signals: FloatArray, positions: FloatArray,
                         bins: NDArray[np.int64], step_um: float) -> ComplexArray:
     """正指数变换；均匀坐标时等于 conj(rfft)，不循环移位或重新插值强度。"""
-    weights = quadrature(positions, step_um)
     if signals.shape[-1] != len(positions):
         raise GfdaError("干涉帧数与扫描坐标长度不一致。")
-    omega = 2*np.pi*np.asarray(bins)/(len(positions)*step_um)
-    kernel = np.exp(1j*omega[:, None]*positions[None, :])*weights
-    return signals@kernel.T
+    return signals@spectral_operator(positions,np.asarray(bins,dtype=np.int64),step_um)
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,39 +63,52 @@ def fit_spectrum(spectra: ComplexArray, bins: NDArray[np.int64],
     valid = (left < peaks) & (peaks < right) & (right-left >= 2)
     unwrapped = np.full_like(power, np.nan)
     slope, intercept, fractional = (np.full(len(power), np.nan) for _ in range(3))
-    for row in rows[valid]:
-        lo, hi = left[row], right[row]+1
-        x = bins[lo:hi].astype(float)
-        phase = np.unwrap(np.angle(spectra[row, lo:hi]))
-        weights = power[row, lo:hi]
-        center = np.average(x, weights=weights)
-        phase_center = np.average(phase, weights=weights)
-        denominator = np.sum(weights*(x-center)**2)
-        slope[row] = np.sum(weights*(x-center)*(phase-phase_center))/denominator
-        intercept[row] = phase_center-slope[row]*center
-        unwrapped[row, lo:hi] = phase
-        col = peaks[row]
-        curvature = 2*(power[row, col-1]+power[row, col+1]-2*power[row, col])
-        fractional[row] = bins[col]+(power[row, col-1]-power[row, col+1])/curvature
+    wrapped = np.angle(spectra)
+    for col in range(len(bins)):
+        starts = valid & (left == col)
+        unwrapped[starts,col] = wrapped[starts,col]
+        active = valid & (left < col) & (right >= col)
+        if col:
+            difference = wrapped[active,col]-wrapped[active,col-1]
+            difference = (difference+np.pi)%(2*np.pi)-np.pi
+            unwrapped[active,col] = unwrapped[active,col-1]+difference
+    weights = np.where(np.isfinite(unwrapped),power,0.)
+    total = weights.sum(axis=1)
+    center = np.divide((weights*bins).sum(axis=1),total,out=np.zeros(len(rows)),where=total>0)
+    phase_center = np.divide((weights*np.nan_to_num(unwrapped)).sum(axis=1),total,
+                             out=np.zeros(len(rows)),where=total>0)
+    x = bins-center[:,None]
+    denominator = (weights*x*x).sum(axis=1)
+    valid &= denominator > 0
+    numerator = (weights*x*(np.nan_to_num(unwrapped)-phase_center[:,None])).sum(axis=1)
+    np.divide(numerator,denominator,out=slope,where=valid)
+    intercept[valid] = phase_center[valid]-slope[valid]*center[valid]
+    good_rows = rows[valid]
+    cols = peaks[valid]
+    curvature = 2*(power[good_rows,cols-1]+power[good_rows,cols+1]-2*power[good_rows,cols])
+    stable = curvature != 0
+    valid[good_rows[~stable]] = False
+    fractional[good_rows[stable]] = bins[cols[stable]]+(power[good_rows[stable],cols[stable]-1]
+        -power[good_rows[stable],cols[stable]+1])/curvature[stable]
     return SpectrumFit(slope, intercept, fractional, valid, bins[left], bins[right], unwrapped, power)
 
 
 def reconstruct_nonuniform(cube: FloatArray, positions: FloatArray, step_um: float,
                            maximum: float = 4095, window_size: int = 3,
-                           progress: Callable[[int], None] | None = None) -> SpectrumResult:
+                           progress: Callable[[int], None] | None = None, *,
+                           bins: NDArray[np.int64] | None = None) -> SpectrumResult:
     """校正频谱转换为现有 High 2G 的 bin 斜率接口，frame_count 仍是真实帧数。"""
     if cube.ndim != 3 or cube.shape[-1] < 10 or not np.isfinite(cube).all():
         raise GfdaError("需要至少 10 帧有限强度数据。")
     if not isinstance(window_size, int) or window_size < 1 or maximum <= 0:
         raise GfdaError("频点窗口和强度上限必须为正。")
-    quadrature(positions, step_um)
     n = cube.shape[-1]
     if len(positions) != n:
         raise GfdaError("干涉帧数与扫描坐标长度不一致。")
     flat = cube.reshape(-1, n)
-    bins = np.arange(2, n//2, dtype=np.int64)
+    bins = source_bins(flat,positions,step_um,window_size) if bins is None else bins
     omega = 2*np.pi*bins/(n*step_um)
-    kernel = np.exp(1j*omega[:, None]*(positions-positions[0]))*quadrature(positions, step_um)
+    kernel = spectral_operator(positions-positions[0],bins,step_um)
     b, a, peak, power = (np.full(len(flat), np.nan) for _ in range(4))
     refs = np.zeros(len(flat))
     valid = np.zeros(len(flat), dtype=bool)
@@ -108,7 +119,7 @@ def reconstruct_nonuniform(cube: FloatArray, positions: FloatArray, step_um: flo
         signals = block-np.median(block, axis=1, keepdims=True)
         peak_frame = np.argmax(np.abs(signals), axis=1)
         reference = positions[peak_frame]
-        spectra = (signals@kernel.T)*np.exp(-1j*(reference-positions[0])[:, None]*omega)
+        spectra = (signals@kernel)*np.exp(-1j*(reference-positions[0])[:, None]*omega)
         fit = fit_spectrum(spectra, bins, 16*(.07*maximum)**2, window_size)
         ok = fit.valid & ~np.any(block >= maximum, axis=1)
         valid[start:end] = ok

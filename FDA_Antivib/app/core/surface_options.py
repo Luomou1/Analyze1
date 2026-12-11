@@ -37,7 +37,7 @@ class SurfaceOptions:
 
     def __post_init__(self) -> None:
         physical = self.remove in ('Fixed Rad Sphere','Fixed Angle Cone','Variable Angle Cone')
-        if self.remove not in ('None', 'Piston', 'Plane', 'Sphere', 'Cylinder', 'Three Points', '4th Order', 'Zernike Fringe') and not physical:
+        if self.remove not in ('None', 'Piston', 'Plane', 'Sphere', 'Cylinder', 'Three Points', 'Three Regions', '4th Order', 'Zernike Fringe') and not physical:
             raise SurfaceAnalysisError('所选形状去除尚未完成原厂对照。')
         if self.remove == 'Zernike Fringe':
             if not all(math.isfinite(v) for v in (self.zernike_center_x, self.zernike_center_y, self.zernike_radius)) or self.zernike_radius <= 0:

@@ -111,7 +111,7 @@ def build_stylesheet(mode: ResolvedTheme) -> str:
     QFrame#AnalysisPage, QFrame#AnalysisControlPanel {{
         background: {colors["surface"]};
         border: 1px solid {colors["border"]};
-        border-radius: 1px;
+        border-radius: 4px;
     }}
     QFrame#AnalysisPage {{
         border: none;
@@ -146,7 +146,7 @@ def build_stylesheet(mode: ResolvedTheme) -> str:
     QFrame#StepRail {{
         background: {colors["surface"]};
         border: 1px solid {colors["border"]};
-        border-radius: 1px;
+        border-radius: 4px;
     }}
     QLabel#MenuText, QLabel#BrandText {{
         color: {colors["chrome_text"]};
@@ -154,27 +154,27 @@ def build_stylesheet(mode: ResolvedTheme) -> str:
     }}
     QLabel#BrandText {{
         font-size: 14px;
-        font-weight: 700;
+        font-weight: 600;
     }}
     QLabel#AppTitle {{
         color: {colors["text"]};
-        font-size: 17px;
-        font-weight: 700;
+        font-size: 16px;
+        font-weight: 600;
     }}
     QLabel#PageTitle {{
         color: {colors["text"]};
-        font-size: 14px;
-        font-weight: 700;
+        font-size: 16px;
+        font-weight: 600;
     }}
     QLabel#SectionTitle {{
         color: {colors["text"]};
         font-size: 13px;
-        font-weight: 700;
+        font-weight: 600;
     }}
     QLabel#EmptyStateTitle {{
         color: {colors["text"]};
         font-size: 16px;
-        font-weight: 700;
+        font-weight: 600;
     }}
     QLabel#MutedLabel, QLabel#LatestLogLabel {{
         color: {colors["text_muted"]};
@@ -184,15 +184,15 @@ def build_stylesheet(mode: ResolvedTheme) -> str:
         color: {colors["text_muted"]};
         background: {colors["surface_alt"]};
         border: 1px solid {colors["border"]};
-        border-radius: 1px;
+        border-radius: 4px;
     }}
     QPushButton {{
-        min-height: 26px;
-        padding: 0 9px;
+        min-height: 28px;
+        padding: 0 8px;
         background: {colors["surface_muted"]};
         color: {colors["text"]};
         border: 1px solid {colors["border_strong"]};
-        border-radius: 1px;
+        border-radius: 4px;
         font-weight: 600;
     }}
     QPushButton:hover {{
@@ -210,12 +210,20 @@ def build_stylesheet(mode: ResolvedTheme) -> str:
     QPushButton#PrimaryButton {{
         min-height: 30px;
         background: {colors["primary"]};
-        color: #ffffff;
+        color: {colors["chrome_deep"] if mode == "dark" else "#ffffff"};
         border-color: {colors["primary"]};
     }}
     QPushButton#PrimaryButton:hover {{
         background: {colors["primary_hover"]};
         border-color: {colors["primary_hover"]};
+    }}
+    QPushButton#PrimaryButton:disabled, QPushButton#ExportButton:disabled {{
+        background: {colors["surface_alt"]};
+        color: {colors["text_faint"]};
+        border-color: {colors["border"]};
+    }}
+    QPushButton:focus, QToolButton:focus, QTabBar::tab:focus {{
+        border: 1px solid {colors["primary"]};
     }}
     QPushButton#SecondaryButton {{
         min-height: 30px;
@@ -224,12 +232,12 @@ def build_stylesheet(mode: ResolvedTheme) -> str:
         border-color: {colors["primary"]};
     }}
     QPushButton#TopNavButton {{
-        min-height: 26px;
+        min-height: 28px;
         padding: 0 12px;
         color: {colors["chrome_text"]};
         background: transparent;
         border: 1px solid transparent;
-        border-radius: 1px;
+        border-radius: 4px;
     }}
     QPushButton#TopNavButton:hover {{
         background: {colors["chrome_alt"]};
@@ -246,13 +254,13 @@ def build_stylesheet(mode: ResolvedTheme) -> str:
         border-color: {colors["accent"]};
     }}
     QPushButton[navRole="step"] {{
-        min-height: 42px;
-        padding: 4px 9px;
+        min-height: 32px;
+        padding: 2px 8px;
         text-align: left;
         color: {colors["text_muted"]};
         background: transparent;
         border: none;
-        border-left: 3px solid {colors["border_strong"]};
+        border-left: 2px solid transparent;
         border-radius: 0;
         font-weight: 600;
     }}
@@ -262,7 +270,7 @@ def build_stylesheet(mode: ResolvedTheme) -> str:
     }}
     QPushButton[navRole="step"]:checked {{
         color: {colors["primary"]};
-        background: transparent;
+        background: {colors["primary_soft"]};
         border-left-color: {colors["primary"]};
     }}
     QPushButton[stepState="complete"] {{
@@ -275,8 +283,8 @@ def build_stylesheet(mode: ResolvedTheme) -> str:
     QLabel[status="idle"], QLabel[status="running"], QLabel[status="success"],
     QLabel[status="error"] {{
         padding: 3px 8px;
-        border-radius: 1px;
-        font-weight: 700;
+        border-radius: 4px;
+        font-weight: 600;
     }}
     QLabel[status="idle"] {{
         color: {colors["text_muted"]};
@@ -295,12 +303,12 @@ def build_stylesheet(mode: ResolvedTheme) -> str:
         background: {colors["danger_soft"]};
     }}
     QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit {{
-        min-height: 27px;
+        min-height: 28px;
         padding: 0 8px;
         color: {colors["text"]};
         background: {colors["input"]};
         border: 1px solid {colors["border_strong"]};
-        border-radius: 1px;
+        border-radius: 4px;
         selection-background-color: {colors["primary"]};
     }}
     QPlainTextEdit {{
@@ -312,7 +320,7 @@ def build_stylesheet(mode: ResolvedTheme) -> str:
         padding: 2px 0;
         background: transparent;
         border: none;
-        font-size: 11px;
+        font-size: 12px;
     }}
     QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus,
     QPlainTextEdit:focus {{
@@ -330,42 +338,59 @@ def build_stylesheet(mode: ResolvedTheme) -> str:
         selection-background-color: {colors["primary"]};
     }}
     QCheckBox {{
-        spacing: 7px;
+        spacing: 8px;
         color: {colors["text"]};
     }}
     QGroupBox {{
-        margin-top: 11px;
-        padding: 12px 9px 9px 9px;
+        margin-top: 12px;
+        padding: 12px 8px 8px 8px;
         color: {colors["text"]};
         background: {colors["surface_muted"]};
         border: 1px solid {colors["border"]};
-        border-radius: 1px;
-        font-weight: 700;
+        border-radius: 4px;
+        font-weight: 600;
     }}
     QGroupBox#SurfaceControlGroup {{
         background: {colors["surface"]};
     }}
+    QFrame[comparisonPanel="true"] QPushButton#PrimaryButton:disabled {{
+        color: {colors["text_faint"]};
+        background: {colors["surface_alt"]};
+        border-color: {colors["border"]};
+    }}
+    QFrame[comparisonPanel="true"] QLineEdit:disabled,
+    QFrame[comparisonPanel="true"] QComboBox:disabled,
+    QFrame[comparisonPanel="true"] QSpinBox:disabled,
+    QFrame[comparisonPanel="true"] QDoubleSpinBox:disabled {{
+        color: {colors["text_faint"]};
+        background: {colors["surface_alt"]};
+        border-color: {colors["border"]};
+    }}
+    QFrame[comparisonPanel="true"] QLabel:disabled,
+    QFrame[comparisonPanel="true"] QGroupBox:disabled {{
+        color: {colors["text_muted"]};
+    }}
     QGroupBox::title {{
         subcontrol-origin: margin;
-        left: 9px;
+        left: 8px;
         padding: 0 4px;
     }}
     QTabWidget::pane {{
         top: -1px;
         background: {colors["surface"]};
         border: 1px solid {colors["border"]};
-        border-radius: 1px;
+        border-radius: 4px;
     }}
     QTabBar::tab {{
         min-height: 28px;
-        padding: 0 11px;
-        margin-right: 3px;
+        padding: 0 12px;
+        margin-right: 4px;
         color: {colors["text_muted"]};
         background: {colors["surface_alt"]};
         border: 1px solid {colors["border"]};
         border-bottom: none;
-        border-top-left-radius: 1px;
-        border-top-right-radius: 1px;
+        border-top-left-radius: 4px;
+        border-top-right-radius: 4px;
     }}
     QTabBar::tab:selected {{
         color: {colors["primary"]};

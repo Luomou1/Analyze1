@@ -99,9 +99,10 @@ class SurfaceDisplayControls(QWidget):
 
 
 def configure_surface_scene(plotter: pv.Plotter) -> None:
-    """使用低开销 MSAA 与斜向灯光强调形貌，不对高度做滤波。"""
+    """全分辨率 FXAA 降低集显的带宽开销，保留原网格、光照和色标。"""
     plotter.set_background("#080b10")
-    plotter.enable_anti_aliasing("msaa", multi_samples=4)
+    plotter.render_window.SetMultiSamples(0)
+    plotter.enable_anti_aliasing("fxaa")
     plotter.remove_all_lights()
     plotter.add_light(pv.Light(position=(1, -2, 3), focal_point=(0.5, 0.5, 0),
                                light_type="camera light", intensity=0.9))

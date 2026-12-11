@@ -187,8 +187,9 @@ class HeatmapCanvas(_InteractiveCanvas):
         if len(self.figure.axes) > 1:
             for extra_axes in self.figure.axes[1:]:
                 self.figure.delaxes(extra_axes)
-        self.figure.colorbar(image, ax=self.axes, fraction=0.035, pad=0.02)
+        colorbar = self.figure.colorbar(image, ax=self.axes, fraction=0.035, pad=0.02)
         if self._surface_style:
+            colorbar.set_label("nm")
             apply_height_lighting(self, image)
         self._default_limits = (
             (0.0, float(self._data.shape[1] - 1)),
@@ -234,6 +235,12 @@ class SpectrumCanvas(_InteractiveCanvas):
         self._spectrum: np.ndarray | None = None
         self.mpl_connect("button_press_event", self._on_click)
         self.mpl_connect("scroll_event", self._on_scroll)
+
+    def clear_spectrum(self) -> None:
+        """切换 K0 定义后同时清空曲线和鼠标取值数据。"""
+        self._k_axis = self._spectrum = self._default_limits = None
+        self.axes.clear()
+        self.draw_idle()
 
     def draw_spectrum(self, k_axis: np.ndarray, spectrum: np.ndarray, peak_index: int, title: str, k0_value: float | None = None) -> None:
         self._k_axis = np.asarray(k_axis, dtype=np.float64)
@@ -306,7 +313,7 @@ class _PyVistaPreview(QWidget):
         self._surface_shape = (2, 2)
         # QtInteractor 默认每 200ms 自动刷新一次。Windows 下窗口隐藏、显示器切换或
         # OpenGL 上下文短暂失效后，该定时器仍会调用 MakeCurrent，导致日志持续刷屏。
-        self.plotter = QtInteractor(self, auto_update=False)
+        self.plotter = QtInteractor(self, auto_update=False, multi_samples=0)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)

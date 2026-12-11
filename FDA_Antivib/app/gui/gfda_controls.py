@@ -31,8 +31,11 @@ class GfdaControls(QWidget):
         self.hint = QLabel("名义步长用于建立长度尺度；GFDA 从图像估计实际扫描位置。需要足够的空间条纹。")
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
-        layout.addWidget(QLabel("GFDA 校正文件（留空时按本次数据生成）"))
-        row = QHBoxLayout()
+        self.path_label = QLabel("GFDA 校正文件（留空时按本次数据生成）")
+        layout.addWidget(self.path_label)
+        self.path_row = QWidget(self)
+        row = QHBoxLayout(self.path_row)
+        row.setContentsMargins(0, 0, 0, 0)
         self.path_edit = QLineEdit()
         self.path_edit.setPlaceholderText("本次扫描自动标定")
         self.path_edit.setAccessibleName("GFDA校正文件")
@@ -44,7 +47,7 @@ class GfdaControls(QWidget):
         clear = QPushButton("清空")
         clear.clicked.connect(self.path_edit.clear)
         row.addWidget(clear)
-        layout.addLayout(row)
+        layout.addWidget(self.path_row)
         actions = QHBoxLayout()
         self.save_button = QPushButton("保存本次校正")
         self.save_button.setEnabled(False)
@@ -63,6 +66,11 @@ class GfdaControls(QWidget):
     def calibration_path(self) -> Path | None:
         value = self.path_edit.text().strip()
         return Path(value) if value else None
+
+    def set_internal_calibration(self, internal: bool) -> None:
+        """GFDA-1 始终按本次数据生成内部表；其他 GFDA 保留外部校正选择。"""
+        self.path_label.setVisible(not internal)
+        self.path_row.setVisible(not internal)
 
     def _choose(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "选择 GFDA 校正文件", "",
@@ -98,6 +106,8 @@ class GfdaControls(QWidget):
             valid = np.asarray(result['valid_mask'])
             self.status.setText(f"已执行 GFDA：观测 {np.count_nonzero(confidence)}/{len(confidence)} 个步进，"
                                 f"有效像素 {valid.mean():.1%}；零置信度区为包络外名义延拓。")
+            if result.get('analysis_method') == 'gfda_1':
+                self.status.setText(self.status.text()+" GFDA-1 使用未平滑的累计恢复坐标。")
         else:
             self.status.setText("运行 GFDA 后可保存校正表并查看扫描坐标。")
 
@@ -118,7 +128,7 @@ class GfdaControls(QWidget):
 
 
 class ScanWindow(QWidget):
-    """显示原始估计、一次平滑结果和每个步进的观测置信度。"""
+    """显示恢复坐标、实际使用结果和每个步进的观测质量。"""
 
     def __init__(self, result: Mapping, parent: QWidget | None = None) -> None:
         super().__init__(parent, Qt.Tool)
@@ -133,7 +143,7 @@ class ScanWindow(QWidget):
         raw = np.asarray(result['scan_positions_estimated_raw_um'])
         used = np.asarray(result['scan_positions_used_um'])
         frames = np.arange(len(nominal))+1
-        top.plot(frames, (raw-nominal)*1000, label='平滑前估计')
+        top.plot(frames, (raw-nominal)*1000, label='恢复坐标')
         top.plot(frames, (used-nominal)*1000, label='实际使用')
         top.set_ylabel('位置修正 (nm)', fontproperties=font)
         top.legend(prop=font)

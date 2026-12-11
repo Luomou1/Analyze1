@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_dynamic_libs
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 
 
 ROOT = Path(SPECPATH).resolve().parent
@@ -18,7 +18,12 @@ a = Analysis(
     [str(ROOT / "main.py")],
     pathex=[],
     binaries=collect_dynamic_libs("finufft"),
-    datas=[(str(ROOT / "assets" / "app_icon.ico"), "assets")],
+    datas=[(str(ROOT / "assets" / "app_icon.ico"), "assets"),
+           (str(ROOT.parent / "探索" / "v8_3_1_bridgev2_peak.m"), "assets"),
+           (str(ROOT.parent / "探索" / "v8_3_1_bridgev2_centroid.m"), "assets"),
+           *collect_data_files("app.reconstruction", includes=["**/*.json"]),
+           *collect_data_files("app.reconstruction.jpr_v02_runtime", include_py_files=True,
+                               excludes=["**/__pycache__/**", "**/*.pyc", "**/*.nbc", "**/*.nbi"])],
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
@@ -27,7 +32,6 @@ a = Analysis(
         "IPython",
         "jupyter",
         "matplotlib.tests",
-        "numba",
         "pandas",
         "pytest",
         "torch",

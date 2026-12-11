@@ -41,7 +41,7 @@ def configure_matplotlib_fonts() -> FontProperties:
     因为各自单独选字而出现不一致或额外告警。
     """
     families = resolve_sans_serif_fonts()
-    mpl.rcParams["font.family"] = "sans-serif"
+    mpl.rcParams["font.family"] = families
     mpl.rcParams["font.sans-serif"] = families
     mpl.rcParams["axes.unicode_minus"] = False
     return FontProperties(family=families)

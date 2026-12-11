@@ -21,6 +21,8 @@ from typing import Any, Mapping
 # 统一使用 NumPy 数组作为结果载体。
 import numpy as np
 
+from app.reconstruction.bridge_config import BRIDGE_MODES
+
 
 # 这个字典定义了“标准键”和“旧键”的一一对应关系。
 # 之所以放成常量，是为了后面提取/回写时都走同一份映射，不要到处手写字符串。
@@ -41,7 +43,9 @@ def _extract_array(result: Mapping[str, Any], *keys: str) -> np.ndarray:
         # 只要当前键在结果字典里，就立即取出并返回。
         if key in result:
             # 统一转成 `float32`，这样 GUI、导出、测试都能用稳定的数据类型。
-            return np.asarray(result[key], dtype=np.float32)
+            native = result.get('analysis_method') in {'sfv4', *BRIDGE_MODES}
+            dtype = np.float64 if native and key in ('h_prime', 'heightMap_prime') else np.float32
+            return np.asarray(result[key], dtype=dtype)
     # 如果一个候选键都没找到，就抛出明确错误，避免后面静默出错。
     raise KeyError(f"Missing required result key(s): {', '.join(keys)}")
 

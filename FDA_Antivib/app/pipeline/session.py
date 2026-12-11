@@ -13,6 +13,11 @@ from typing import Any, Mapping
 import numpy as np
 
 from app.core.result_model import AnalysisResult
+from app.reconstruction.bridge_config import BRIDGE_MODES
+from app.reconstruction.fda_config import FdaConfig
+from app.reconstruction.gfda_1_config import Gfda1Config
+from app.reconstruction.high2g_new_config import High2GNewConfig
+from app.reconstruction.metro_options import MetroOptions
 
 
 @dataclass(slots=True)
@@ -41,6 +46,12 @@ class AnalysisParams:
     active_range_left_expansion_frames: int = 35
     active_range_right_expansion_frames: int = 35
     gfda_calibration_path: Path | None = None
+    fda_config: FdaConfig = FdaConfig()
+    high2g_new_config: High2GNewConfig = High2GNewConfig()
+    high2g64_auto_band: bool = True
+    metro_options: MetroOptions = MetroOptions()
+    gfda_1_config: Gfda1Config = Gfda1Config()
+    antivib_spatial_stride: int = 32
 
 
 @dataclass(slots=True)
@@ -48,6 +59,12 @@ class AnalysisSession:
     """分析会话对象，封装导出策略。"""
 
     params: AnalysisParams
+
+    def text_export_filename(self, result: AnalysisResult, key: str) -> str:
+        """以结果实际使用的方法生成文本默认文件名。"""
+        # 旧结果若未保存方法，使用与结果一起保留的分析参数快照。
+        method = result.extras.get("analysis_method", self.params.analysis_method)
+        return f"{key}-{method}.txt"
 
     def export_text_results(
         self,
@@ -58,23 +75,25 @@ class AnalysisSession:
     ) -> dict[str, Path]:
         """把核心结果按约定键导出为制表符分隔文本。"""
         analysis_result = AnalysisResult.coerce(result)
-        mapping = {
-            "h": "h.txt",
-            "h_prime": "h_prime.txt",
-            "phi0": "phi0.txt",
-            "scan_positions_raw_um": "scan_positions_raw_um.txt",
-            "scan_positions_used_um": "scan_positions_used_um.txt",
-            "scan_positions_monotone_um": "scan_positions_monotone_um.txt",
-            "scan_step_raw_um": "scan_step_raw_um.txt",
-            "scan_step_used_um": "scan_step_used_um.txt",
-            "scan_step_monotone_um": "scan_step_monotone_um.txt",
-            "scan_step_reversal_mask": "scan_step_reversal_mask.txt",
-            "scan_position_correction_um": "scan_position_correction_um.txt",
-            "scan_step_confidence": "scan_step_confidence.txt",
-            "scan_phase_estimated_rad": "scan_phase_estimated_rad.txt",
-            "scan_positions_estimated_raw_um": "scan_positions_estimated_raw_um.txt",
-            "scan_positions_adaptive_correction_um": "scan_positions_adaptive_correction_um.txt",
-        }
+        from app.reconstruction.antivib_config import ANTIVIB_MODES
+        is_antivib = analysis_result.extras.get('analysis_method', self.params.analysis_method) in ANTIVIB_MODES
+        supported_keys = (
+            "h",
+            "h_prime",
+            "phi0",
+            "scan_positions_raw_um",
+            "scan_positions_used_um",
+            "scan_positions_monotone_um",
+            "scan_step_raw_um",
+            "scan_step_used_um",
+            "scan_step_monotone_um",
+            "scan_step_reversal_mask",
+            "scan_position_correction_um",
+            "scan_step_confidence",
+            "scan_phase_estimated_rad",
+            "scan_positions_estimated_raw_um",
+            "scan_positions_adaptive_correction_um",
+        )
         alias = {
             "heightMap": "h",
             "heightMap_prime": "h_prime",
@@ -82,12 +101,18 @@ class AnalysisSession:
         }
         output_paths: dict[str, Path] = {}
         output_dir.mkdir(parents=True, exist_ok=True)
-        # 若未指定导出键，则默认导出三个主结果图层。
-        requested_keys = list(mapping.keys()) if selected_keys is None else list(selected_keys)
+        if is_antivib:
+            from app.reconstruction.antivib_export import export_metadata
+            export_metadata(analysis_result, self.params, output_dir)
+        # 未指定导出键时，沿用受支持的结果集合。
+        requested_keys = list(supported_keys) if selected_keys is None else list(selected_keys)
+        if (is_antivib or analysis_result.extras.get('analysis_method') in {'sfv4', *BRIDGE_MODES}) and selected_keys is None:
+            requested_keys = ['h_prime', 'scan_positions_raw_um', 'scan_positions_used_um',
+                              'scan_step_used_um', 'scan_position_correction_um']
         exports = analysis_result.text_exports()
         for requested_key in requested_keys:
             key = alias.get(requested_key, requested_key)
-            if key not in mapping:
+            if key not in supported_keys:
                 raise KeyError(f"Unsupported export key: {requested_key}")
             # 允许 GUI 在导出前逐个收集用户自定义文件名；若未提供，就退回默认命名。
             if target_paths is not None and requested_key in target_paths:
@@ -95,7 +120,7 @@ class AnalysisSession:
             elif target_paths is not None and key in target_paths:
                 path = Path(target_paths[key])
             else:
-                filename = mapping[key]
+                filename = self.text_export_filename(analysis_result, key)
                 path = output_dir / filename
             path.parent.mkdir(parents=True, exist_ok=True)
             if key in exports:

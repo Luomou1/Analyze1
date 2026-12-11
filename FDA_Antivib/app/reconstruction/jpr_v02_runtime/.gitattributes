@@ -1,0 +1,2 @@
+# LG-JPR 按原始字节校验冻结实现，检出时不得转换换行符。
+* -text whitespace=cr-at-eol

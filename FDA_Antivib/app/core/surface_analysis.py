@@ -2,7 +2,7 @@ from __future__ import annotations
 
 """平面与台阶高度矩阵的独立后处理算法。"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Iterable
 
@@ -118,14 +118,17 @@ def analyze_step(
     options: SurfaceOptions = SurfaceOptions(remove="None"),
 ) -> StepAnalysisResult:
     """可选三点调平，按有效高度分层供框选测量。"""
-    result = process_surface(data, options, points if options.remove == 'Three Points' else ())
+    # 三区的参考面必须在 A、B 框选后才能确定；这里仅执行通用预处理。
+    processing_options = replace(options, remove='None') if options.remove == 'Three Regions' else options
+    result = process_surface(data, processing_options, points if options.remove == 'Three Points' else ())
+    resolved_options = replace(result.options, remove=options.remove)
     leveled = result.processed
     cluster_map, threshold = _segment_step(leveled)
     layer_stats = _layer_statistics(leveled, cluster_map)
     return StepAnalysisResult(result.original, leveled, result.processed, result.fitted_surface,
                               cluster_map, result.coefficients, threshold,
                               tuple(points), options.remove == 'Three Points',
-                              result.spike_count, layer_stats, result.options)
+                              result.spike_count, layer_stats, resolved_options)
 
 def _clip_region(
     region: tuple[int, int, int, int],

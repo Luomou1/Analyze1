@@ -1,7 +1,7 @@
 """扫描数据公共前端，按实际帧数扩展 EXE 的频域拟合结构。
 
 EXE 0xAA4430..0xAA5060 对有效连续区间从左向右展开并用功率加权；
-不调用旧项目的峰值双向解包裹、lg、DLL级次处理或GFDA估计器。
+不调用旧项目的峰值双向解包裹、DLL级次处理或GFDA估计器。
 """
 from dataclasses import dataclass
 from collections.abc import Callable
@@ -41,7 +41,7 @@ class SpectrumResult:
     step_um: float
 
 
-def phase_fit(spectra: NDArray[np.complex128], bins: NDArray[np.int64], threshold: float, unwrap_method="exe", window_size=None):
+def phase_fit(spectra: NDArray[np.complex128], bins: NDArray[np.int64], threshold: float, unwrap_method="exe", window_size=None, *, strict_power_band: bool = False):
     """主峰连续功率带；相位自左边界起单次±2π展开，保留float32拟合。"""
     if unwrap_method not in {"exe", "unwrap1"}:
         raise ValueError("未知解包裹方式")
@@ -53,19 +53,22 @@ def phase_fit(spectra: NDArray[np.complex128], bins: NDArray[np.int64], threshol
     row=np.arange(len(power));peak=np.argmax(np.where(good,power,0),axis=1)
     left=peak.copy();right=peak.copy()
     peak_valid=good[row,peak].copy()
-    if window_size is not None:
+    if window_size is not None and not strict_power_band:
         # 用户窗口按频点编号选取，不再由功率阈值扩张；零功率点仍不可拟合。
         good=np.isfinite(power)&(power>0)
     for direction,edge in [(-1,left),(1,right)]:
         alive=peak_valid.copy()
-        extent=len(bins)-1 if window_size is None else min(window_size,len(bins)-1)
+        extent=len(bins)-1 if window_size is None or strict_power_band else min(window_size,len(bins)-1)
         for d in range(1,extent+1):
             col=peak+direction*d
             alive&=(col>=0)&(col<len(bins))
             rows=row[alive]
             alive[rows[~good[rows,col[rows]]]]=False
             rows=row[alive];edge[rows]=col[rows]
-    valid=peak_valid&(right-left>=2)&(peak>left)&(peak<right)
+    # 严格功率带允许主峰在合格带的一端；原厂仍拒绝候选数组首尾峰，
+    # 因为频率峰的三点插值需要数组内的左右邻点。其他工作流保持旧约定。
+    valid=(peak_valid&(right-left>=2)&(peak>0)&(peak<len(bins)-1) if strict_power_band
+           else peak_valid&(right-left>=2)&(peak>left)&(peak<right))
     unwrapped=np.full_like(phase,np.nan)
     if unwrap_method == "unwrap1":
         unwrapped[row[valid],peak[valid]]=phase[row[valid],peak[valid]]

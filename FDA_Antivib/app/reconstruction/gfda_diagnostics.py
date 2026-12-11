@@ -44,14 +44,16 @@ def pixel_diagnostics(cube: np.ndarray, x: int, y: int, result: Mapping) -> Pixe
     step = float(result['gfda_nominal_step_um'])
     maximum = float(result['gfda_maximum'])
     radius = int(result['gfda_window_size'])
-    bins = np.arange(2, n//2, dtype=np.int64)
+    bins = np.asarray(result.get('gfda_inverse_bins',np.arange(2,n//2)),dtype=np.int64)
     all_bins = np.arange(n//2+1, dtype=np.int64)
     k = all_bins*np.pi/(n*step)
     reference = float(np.asarray(result['reference_origin_um'])[y, x])
     signal = raw-np.median(raw)
-    original = nonuniform_spectrum(signal[None], positions-positions[0], all_bins, step)[0]
+    original = np.full(len(all_bins),np.nan+1j*np.nan,dtype=np.complex128)
+    original[bins] = nonuniform_spectrum(signal[None],positions-positions[0],bins,step)[0]
     spectrum = original*np.exp(-2j*k*(reference-positions[0]))
-    fit = fit_spectrum(spectrum[None, bins], bins, 16*(.07*maximum)**2, radius)
+    modulation = float(result.get('gfda_minimum_modulation', 7.))
+    fit = fit_spectrum(spectrum[None, bins], bins, 16*(modulation/100*maximum)**2, radius)
     valid = bool(np.asarray(result['valid_mask'])[y, x])
     good = np.isfinite(fit.unwrapped[0]) & valid
     unwrapped = np.full(len(k), np.nan)
