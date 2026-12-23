@@ -2,7 +2,7 @@
 
 用于白光扫描干涉数据重建、平面分析和台阶分析的 Windows 桌面程序。界面基于 PySide6，数值计算使用 NumPy/SciPy/FINUFFT，二维和三维显示使用 Matplotlib 与 PyVista。运行时不需要安装 MetroPro，也不调用原厂 EXE/DLL 计算。
 
-当前版本 **v0.1.7**。安装时展开运行库，初次打开分析页或图层时加载相应组件。V8.3.1 BridgeV2 峰值和重心两种模式继续支持自动估计或手动设置公共 K0。GFDA 的抗振改善仍待实测验收，项目未取得计量精度认证。
+当前版本 **v0.1.8**。使用 0.1.7 的用户可点击“检查更新”升级到含八项诊断的版本。安装时展开运行库，初次打开分析页或图层时加载相应组件。V8.3.1 BridgeV2 峰值和重心两种模式继续支持自动估计或手动设置公共 K0。GFDA 的抗振改善仍待实测验收，项目未取得计量精度认证。
 
 ## 下载与安装
 
@@ -95,9 +95,9 @@ python -m pip install pyinstaller originpro
 pwsh -File scripts/build_windows_exe.ps1
 ```
 
-脚本生成 `dist/分析程序/`，执行 `--smoke-test-imports` 和 `--smoke-test-bridgev2-centroid` 检查，再生成 `dist/installer/分析程序-0.1.7-setup.exe`。用户只需运行这一个安装包。免安装运行时请保留 `分析程序.exe` 和同级的 `_internal` 文件夹。
+脚本生成 `dist/分析程序/`，执行 `--smoke-test-imports` 和 `--smoke-test-bridgev2-centroid` 检查，再生成 `dist/installer/分析程序-0.1.8-setup.exe`。用户只需运行这一个安装包。免安装运行时请保留 `分析程序.exe` 和同级的 `_internal` 文件夹。
 
-上传时使用英文文件名 `AnalysisProgram-0.1.7-setup.exe`。新版本同步更新 `app/__init__.py` 和 `pyproject.toml`，完成测试、源码提交与标签后上传安装包，并核对远端大小和 SHA-256。
+上传时使用英文文件名 `AnalysisProgram-0.1.8-setup.exe`。新版本同步更新 `app/__init__.py` 和 `pyproject.toml`，完成测试、源码提交与标签后上传安装包，并核对远端大小和 SHA-256。
 
 ## 问题反馈与许可状态
 

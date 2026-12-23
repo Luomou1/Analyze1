@@ -322,7 +322,7 @@ DifferentialFiller 使用四邻 Laplace 原位行优先松弛，初始化为有�
 
 数据导出使用带工作流身份的文件名，并附 `<工作流>-metadata.json`，记录版本、后端、原始尺寸、空间间隔、光谱来源和源模型参数；图片文件名也包含工作流与间隔。
 
-更新检查唯一目标为 `Luomou1/Analyze1` 的最新正式 GitHub Release。当前源码版本为 0.1.7。升级时同步修改 `app/__init__.py` 和 `pyproject.toml`，安装器版本由构建脚本从应用读取。仅发布安装包，支持 Windows 10 1809 及以上 / Windows 11 x64。
+更新检查唯一目标为 `Luomou1/Analyze1` 的最新正式 GitHub Release。当前源码版本为 0.1.8。更新器仅提示版本号更高的正式版。发布前确认版本号高于已分发的本地安装包和上一正式版，同步修改 `app/__init__.py` 和 `pyproject.toml`，安装器版本由构建脚本从应用读取。仅发布安装包，支持 Windows 10 1809 及以上 / Windows 11 x64。
 
 在本目录使用 PowerShell 7 执行 `pwsh -File scripts/build_windows_exe.ps1`。脚本运行 `dist/分析程序/分析程序.exe --smoke-test-imports` 核验按需加载的页面、绘图依赖与 SF-V4 数值内核，随后生成单个安装包。免安装使用时请复制整个 `dist/分析程序/` 文件夹，保留同级的 `_internal` 目录。首次进入某个分析页面或绘图页签时会加载其依赖，再次访问复用已创建的组件。
 
