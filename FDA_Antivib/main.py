@@ -18,25 +18,33 @@ from app.update_checker import cleanup_cached_installers
 def main(argv: list[str] | None = None) -> int:
     """创建并启动 GUI，返回 Qt 事件循环退出码。"""
     args = list(sys.argv[1:] if argv is None else argv)
-    if "--smoke-test-bridgev2" in args:
-        # MATLAB 是可选后端，仅在显式自检时验证随包内核与本机 MATLAB 的完整调用。
+    if "--smoke-test-bridgev2" in args or "--smoke-test-bridgev2-centroid" in args:
         from app.reconstruction.bridgev2 import smoke_test
-        from app.reconstruction.bridge_config import BRIDGE_MODES
+        from app.reconstruction.bridge_config import BRIDGE_MODES, CENTROID
+        modes = [CENTROID] if "--smoke-test-bridgev2-centroid" in args else BRIDGE_MODES
         try:
-            return 0 if all(smoke_test(mode) for mode in BRIDGE_MODES) else 1
+            return 0 if all(smoke_test(mode) for mode in modes) else 1
         except (OSError, RuntimeError, ValueError) as error:
             if sys.stderr is not None:
                 print(error, file=sys.stderr)
             return 1
     if "--smoke-test-imports" in args:
         from app.gui.main_window import MainWindow
+        # 正常首屏不再导入这些模块，发布自检仍需覆盖所有按需加载的页面和绘图后端。
+        from app.gui.surface_analysis_page import PlaneAnalysisPage, StepAnalysisPage
+        from app.gui.comparison_page import ComparisonAnalysisPage
+        from app.gui.plot_toolbar import PlotToolbar
+        from app.gui.worker import AnalysisWorker
+        from app.plotting.preview import SurfaceCanvas, ComparisonCanvas
         from app.reconstruction.antivib_workflow import analyze_antivib
         from app.reconstruction.antivib_runtime.source_spectrum import measured_spectrum
         from spectra_f_v4.api import reconstruct as reconstruct_sfv4
         from spectra_f_v4.direct_height import _peaks
         import numpy as np
 
-        _ = MainWindow, analyze_antivib, measured_spectrum(), reconstruct_sfv4
+        _ = (MainWindow, PlaneAnalysisPage, StepAnalysisPage, ComparisonAnalysisPage,
+             PlotToolbar, AnalysisWorker, SurfaceCanvas, ComparisonCanvas,
+             analyze_antivib, measured_spectrum(), reconstruct_sfv4)
         # 实际编译并执行找峰内核，检测分发包缺少 LLVM 或运行库的情况。
         peak, _, _ = _peaks(np.array([[0., 1., 0., 0.]], np.float32), np.array([2.]),
                             np.array([1.]), 4, .05)

@@ -5,10 +5,11 @@ from __future__ import annotations
 统一的桌面界面中，是 GUI 端的主要控制器。
 """
 
+from functools import cached_property
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
-from matplotlib.backends.backend_qtagg import NavigationToolbar2QT
 from PySide6.QtCore import QEvent, QProcess, QProcessEnvironment, Qt, QThread, QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
@@ -52,38 +53,36 @@ from app.gui.gfda_1_controls import Gfda1Controls
 from app.gui.fda_controls import FdaControls
 from app.gui.high2g_controls import High2GNewControls
 from app.gui.metro_controls import MetroControls
-from app.gui.model_diagnostics import ModelPixelWindow
 from app.core.result_model import AnalysisResult
-from app.gui.fringe_profile_window import FringeProfileWindow
-from app.gui.pixel_window import PixelAnalysisWindow
-from app.gui.surface_analysis_page import PlaneAnalysisPage, StepAnalysisPage
-from app.gui.comparison_page import ComparisonAnalysisPage
-from app.gui.scan_trajectory import ScanTrajectoryTab
-from app.gui.height_intensity import HeightIntensityTab
 from app.gui.theme import ThemeMode, build_stylesheet, resolve_theme_mode
 from app.gui.widgets import SectionHeader, StepButton
 from app.pipeline.io import collect_image_files
-from app.gui.worker import AnalysisWorker, GlobalK0Worker, UpdateCheckWorker, UpdateDownloadWorker
 from app.pipeline.scan_log import load_actual_positions_um
 from app.pipeline.session import AnalysisParams, AnalysisSession
-from app.plotting.paper import save_paper_figures
-from app.plotting.preview import ComparisonCanvas, HeatmapCanvas, SpectrumCanvas, SurfaceCanvas
 from app.update_checker import UpdateInfo
+
+if TYPE_CHECKING:
+    from app.gui.worker import AnalysisWorker, GlobalK0Worker
+    from app.gui.fringe_profile_window import FringeProfileWindow
+    from app.gui.pixel_window import PixelAnalysisWindow
+    from app.gui.scan_trajectory import ScanTrajectoryTab
+    from app.gui.height_intensity import HeightIntensityTab
+    from app.plotting.preview import HeatmapCanvas
 
 TAU = 2.0 * np.pi
 
 DEFAULT_FIXED_K0_VALUE = 11.15
 
 
-class PlotToolbar(NavigationToolbar2QT):
-    """为绘图工具栏补充统一 Home 行为。"""
+def SurfaceCanvas():
+    """首次使用时再导入绘图模块，保留原有的画布构造入口。"""
+    from app.plotting.preview import SurfaceCanvas as Canvas
+    return Canvas()
 
-    def home(self, *args) -> None:
-        """优先调用画布自定义复位逻辑，缺失时退回默认 Home。"""
-        if hasattr(self.canvas, "reset_view"):
-            self.canvas.reset_view()
-        else:
-            super().home(*args)
+
+def ComparisonCanvas():
+    from app.plotting.preview import ComparisonCanvas as Canvas
+    return Canvas()
 
 
 class ExportSelectionDialog(QDialog):
@@ -189,6 +188,8 @@ class MainWindow(QMainWindow):
         self._plot_tabs: dict[str, QWidget] = {}
         self._diagnostic_tab: QWidget | None = None
         self._scan_trajectory_tab: ScanTrajectoryTab | None = None
+        self._bridge_diagnostics_tab = None
+        self._origin_exporting = None
         self._height_intensity_tab: HeightIntensityTab | None = None
         self._diagnostic_summary: QPlainTextEdit | None = None
         self._theme_mode: ThemeMode = "light"
@@ -212,12 +213,9 @@ class MainWindow(QMainWindow):
 
         self.main_pages = QStackedWidget()
         self.main_pages.addWidget(self._build_workbench_page())
-        self.plane_analysis_page = PlaneAnalysisPage()
-        self.step_analysis_page = StepAnalysisPage()
-        self.main_pages.addWidget(self.plane_analysis_page)
-        self.main_pages.addWidget(self.step_analysis_page)
-        self.comparison_analysis_page = ComparisonAnalysisPage()
-        self.main_pages.addWidget(self.comparison_analysis_page)
+        # 预留原有导航位置。未访问分析页时不加载其频谱、三维和绘图依赖。
+        for _ in self._analysis_pages:
+            self.main_pages.addWidget(QWidget())
         self.main_pages.addWidget(self._build_settings_page())
         root_layout.addWidget(self._build_top_command_bar(), 0)
 
@@ -491,12 +489,13 @@ class MainWindow(QMainWindow):
         content.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         return content
 
-    def _install_wheel_guards(self) -> None:
+    def _install_wheel_guards(self, root: QWidget | None = None) -> None:
         """禁止滚轮修改下拉框和数值框，避免浏览页面时误改参数。"""
+        root = self if root is None else root
         guarded_widgets = [
-            *self.findChildren(QComboBox),
-            *self.findChildren(QAbstractSpinBox),
-            *self.findChildren(QPlainTextEdit),
+            *root.findChildren(QComboBox),
+            *root.findChildren(QAbstractSpinBox),
+            *root.findChildren(QPlainTextEdit),
         ]
         for widget in guarded_widgets:
             widget.setProperty("wheelGuard", True)
@@ -795,6 +794,8 @@ class MainWindow(QMainWindow):
             hint = "自动定 K0 或填写固定 K0 后，才启用正式分析。"
         elif self.analysis_method.currentData() == 'sfv4':
             hint = '使用本轮全部帧和原生像素'
+        elif self.analysis_method.currentData() == CENTROID:
+            hint = '原生重建，K0 填 0 自动计算。重建后可在“重心版诊断”查看三类图。'
         elif self.analysis_method.currentData() in BRIDGE_MODES:
             hint = '需要本机 MATLAB。K0 填 0 自动计算，也可输入正值（rad/μm）。'
         elif self.analysis_method.currentData() in ANTIVIB_MODES:
@@ -803,9 +804,42 @@ class MainWindow(QMainWindow):
             hint = "前置条件已满足，可自动定 K0 或开始分析。"
         self.run_hint_label.setText(hint)
 
+    _analysis_pages = ("plane_analysis_page", "step_analysis_page", "comparison_analysis_page")
+
+    def _mount_analysis_page(self, name: str, page: QWidget) -> QWidget:
+        index = self._analysis_pages.index(name) + 1
+        placeholder = self.main_pages.widget(index)
+        self.main_pages.removeWidget(placeholder)
+        placeholder.deleteLater()
+        self.main_pages.insertWidget(index, page)
+        self._install_wheel_guards(page)
+        return page
+
+    @cached_property
+    def plane_analysis_page(self):
+        from app.gui.surface_analysis_page import PlaneAnalysisPage
+        page = PlaneAnalysisPage()
+        # 主题生效后 Qt 会把表单的建议宽度也算进滚动区。沿用原页面设置的最小
+        # 宽度，把多余空间分给左侧图，不让延后创建的面板挤占画布。
+        controls = page.findChild(QScrollArea)
+        controls.setMaximumWidth(controls.minimumWidth())
+        return self._mount_analysis_page("plane_analysis_page", page)
+
+    @cached_property
+    def step_analysis_page(self):
+        from app.gui.surface_analysis_page import StepAnalysisPage
+        return self._mount_analysis_page("step_analysis_page", StepAnalysisPage())
+
+    @cached_property
+    def comparison_analysis_page(self):
+        from app.gui.comparison_page import ComparisonAnalysisPage
+        return self._mount_analysis_page("comparison_analysis_page", ComparisonAnalysisPage())
+
     def _select_main_page(self, index: int) -> None:
         """切换工作台、日志和设置页面。"""
         index = max(0, min(index, self.main_pages.count() - 1))
+        if 1 <= index <= len(self._analysis_pages):
+            getattr(self, self._analysis_pages[index - 1])
         self.main_pages.setCurrentIndex(index)
         self.global_nav_buttons[index].setChecked(True)
 
@@ -873,23 +907,8 @@ class MainWindow(QMainWindow):
         self.tabs.tabBar().setUsesScrollButtons(True)
         self.tabs.tabBar().setElideMode(Qt.ElideRight)
         self.tabs.tabBar().setExpanding(False)
-        self.h_prime_canvas = HeatmapCanvas(surface_style=True)
-        self.h_canvas = HeatmapCanvas(surface_style=True)
-        self.phi0_canvas = HeatmapCanvas()
-        self.surface_canvas = SurfaceCanvas()
-        self.h_prime_surface_canvas = SurfaceCanvas()
-        self.comparison_canvas = ComparisonCanvas()
-        self.k0_canvas = SpectrumCanvas()
-
-        self._plot_tabs = {
-            "h": self._build_plot_tab(self.h_canvas, "h"),
-            "h_prime": self._build_plot_tab(self.h_prime_canvas, "h_prime"),
-            "phi0": self._build_plot_tab(self.phi0_canvas, "phi0"),
-            "surface": self._build_plot_tab(self.surface_canvas, "surface"),
-            "h_prime_surface": self._build_plot_tab(self.h_prime_surface_canvas, "h_prime_surface"),
-            "comparison": self._build_plot_tab(self.comparison_canvas, "comparison"),
-            "k0": self._build_plot_tab(self.k0_canvas, "k0"),
-        }
+        # 页签对象始终不换，结果回调和切换事件都通过同一个缓存取得原生画布。
+        self._plot_tabs = {key: QWidget() for key in self._canvas_keys}
         self.k0_tab = self._plot_tabs["k0"]
         self._pending_surface_tabs: set[str] = set()
         self.tabs.currentChanged.connect(self._render_pending_surface_tab)
@@ -957,9 +976,48 @@ class MainWindow(QMainWindow):
         layout.addStretch(1)
         return panel
 
+    _canvas_keys = ("h", "h_prime", "phi0", "surface", "h_prime_surface", "comparison", "k0")
+
+    def _mount_canvas(self, key: str, canvas):
+        page = self._build_plot_tab(canvas, key)
+        self._install_wheel_guards(page)
+        return canvas
+
+    @cached_property
+    def h_canvas(self):
+        from app.plotting.preview import HeatmapCanvas
+        return self._mount_canvas("h", HeatmapCanvas(surface_style=True))
+
+    @cached_property
+    def h_prime_canvas(self):
+        from app.plotting.preview import HeatmapCanvas
+        return self._mount_canvas("h_prime", HeatmapCanvas(surface_style=True))
+
+    @cached_property
+    def phi0_canvas(self):
+        from app.plotting.preview import HeatmapCanvas
+        return self._mount_canvas("phi0", HeatmapCanvas())
+
+    @cached_property
+    def k0_canvas(self):
+        from app.plotting.preview import SpectrumCanvas
+        return self._mount_canvas("k0", SpectrumCanvas())
+
+    @cached_property
+    def surface_canvas(self):
+        return self._mount_canvas("surface", SurfaceCanvas())
+
+    @cached_property
+    def h_prime_surface_canvas(self):
+        return self._mount_canvas("h_prime_surface", SurfaceCanvas())
+
+    @cached_property
+    def comparison_canvas(self):
+        return self._mount_canvas("comparison", ComparisonCanvas())
+
     def _build_plot_tab(self, canvas, key: str) -> QWidget:
         """为单个画布创建带工具栏和提示文本的标准 tab 容器。"""
-        container = QWidget()
+        container = self._plot_tabs[key] if key in self._plot_tabs else QWidget()
         container.setMinimumSize(0, 0)
         container.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         tab_layout = QVBoxLayout(container)
@@ -971,6 +1029,8 @@ class MainWindow(QMainWindow):
         toolbar_row.setSpacing(6)
         # Matplotlib 与 PyVista 的工具栏体系不同，这里只给 Matplotlib 画布挂导航栏。
         if hasattr(canvas, "figure"):
+            from app.gui.plot_toolbar import PlotToolbar
+
             toolbar = PlotToolbar(canvas, self)
             toolbar_row.addWidget(toolbar, 1)
         else:
@@ -1142,6 +1202,8 @@ class MainWindow(QMainWindow):
                 self.tabs.addTab(self._scan_trajectory_tab, '扫描路线对比')
             if display_method == 'gfda_1' and self._height_intensity_tab is not None:
                 self.tabs.addTab(self._height_intensity_tab, '高度—强度')
+            if display_method == CENTROID and self._bridge_diagnostics_tab is not None:
+                self.tabs.addTab(self._bridge_diagnostics_tab, '重心版诊断')
         if self._is_high2g_mode() and self._high2g_diagnostics_visible:
             self.tabs.addTab(self._plot_tabs["theta"], "相干相位")
             self.tabs.addTab(self._plot_tabs["final_height_phase"], "最终高度相位")
@@ -1167,7 +1229,10 @@ class MainWindow(QMainWindow):
                 self._height_intensity_tab.set_result(None, self._result)
             return
         if self._scan_trajectory_tab is None:
+            from app.gui.scan_trajectory import ScanTrajectoryTab
+
             self._scan_trajectory_tab = ScanTrajectoryTab(self)
+            self._scan_trajectory_tab.origin_button.clicked.connect(self._export_origin)
         if method in BRIDGE_MODES:
             extra = self._result.extras
             self._scan_trajectory_tab.set_positions(extra['scan_positions_raw_um'],
@@ -1185,6 +1250,8 @@ class MainWindow(QMainWindow):
             np.asarray(self._result.extras['scan_step_confidence'], dtype=np.float64),
         )
         if self._height_intensity_tab is None:
+            from app.gui.height_intensity import HeightIntensityTab
+
             self._height_intensity_tab = HeightIntensityTab(self)
         self._height_intensity_tab.set_result(self._analysis_cube, self._result)
 
@@ -1204,7 +1271,7 @@ class MainWindow(QMainWindow):
         for label in (self.auto_k0_value_label, self.auto_k0_prominence_label, self.auto_k0_window_label,
                       self.auto_k0_pad_label, self.auto_k0_candidates_label):
             label.setText('-')
-        if self._result is None:
+        if self._result is None and "k0_canvas" in vars(self):
             self.k0_canvas.clear_spectrum()
 
     def _update_analysis_mode_ui(self) -> None:
@@ -1742,6 +1809,7 @@ class MainWindow(QMainWindow):
         self.result_content_stack.setCurrentIndex(0)
         self._set_running_state(True)
 
+        from app.gui.worker import AnalysisWorker
         self._thread = QThread(self)
         self._worker = AnalysisWorker(params)
         self._worker.moveToThread(self._thread)
@@ -1806,6 +1874,7 @@ class MainWindow(QMainWindow):
         self.status_label.setText("正在自动估计 K0")
         self._set_running_state(True)
 
+        from app.gui.worker import GlobalK0Worker
         self._thread = QThread(self)
         self._k0_worker = GlobalK0Worker(
             folder=folder_path,
@@ -1887,6 +1956,7 @@ class MainWindow(QMainWindow):
         self.update_button.setEnabled(False)
         self.update_button.setText("检查中")
         self._append_log(f"正在检查更新，当前版本 {__version__}。")
+        from app.gui.worker import UpdateCheckWorker
         self._start_update_worker(UpdateCheckWorker(__version__), "check")
 
     def _start_update_worker(self, worker: object, task: str) -> None:
@@ -1954,6 +2024,7 @@ class MainWindow(QMainWindow):
         self.update_button.setEnabled(False)
         self.update_button.setText("下载中")
         self._append_log(f"开始下载更新包：{update_info.asset_name}")
+        from app.gui.worker import UpdateDownloadWorker
         self._start_update_worker(UpdateDownloadWorker(update_info), "download")
 
     def _handle_update_download_progress(self, percent: int) -> None:
@@ -1990,8 +2061,13 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         """关闭主窗口前停止 PyVista 渲染并释放 VTK/OpenGL 资源。"""
-        for page_name in ('plane_analysis_page', 'step_analysis_page', 'comparison_analysis_page'):
-            page = getattr(self, page_name, None)
+        if self._origin_exporting is not None:
+            self.status_label.setText("Origin 工程仍在保存，请等待完成后再关闭。")
+            event.ignore()
+            return
+        # 只访问已缓存的实例，关闭窗口时不能为了清理去初始化未使用的 OpenGL 页面。
+        for page_name in MainWindow._analysis_pages:
+            page = vars(self).get(page_name)
             if page is not None and page._analysis_thread is not None:
                 page.status_label.setText('分析仍在运行，请等待完成后再关闭窗口。')
                 event.ignore()
@@ -2001,7 +2077,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         for canvas_name in ("surface_canvas", "h_prime_surface_canvas", "comparison_canvas"):
-            canvas = getattr(self, canvas_name, None)
+            canvas = vars(self).get(canvas_name)
             if canvas is not None and hasattr(canvas, "shutdown"):
                 canvas.shutdown()
         self.gfda_controls.close_diagnostics()
@@ -2012,8 +2088,8 @@ class MainWindow(QMainWindow):
             self._jpr_pixel_window.close()
         if getattr(self, "_antivib_pixel_window", None) is not None:
             self._antivib_pixel_window.close()
-        for page_name in ("plane_analysis_page", "step_analysis_page", "comparison_analysis_page"):
-            page = getattr(self, page_name, None)
+        for page_name in MainWindow._analysis_pages:
+            page = vars(self).get(page_name)
             if page is not None and hasattr(page, "shutdown"):
                 page.shutdown()
         super().closeEvent(event)
@@ -2024,6 +2100,7 @@ class MainWindow(QMainWindow):
             return
         if not self._high2g_diagnostics_visible:
             if not self._high2g_diagnostics_ready:
+                from app.plotting.preview import HeatmapCanvas
                 self.theta_canvas = HeatmapCanvas()
                 self._plot_tabs["theta"] = self._build_plot_tab(self.theta_canvas, "theta")
                 self.final_height_phase_canvas = HeatmapCanvas()
@@ -2087,7 +2164,8 @@ class MainWindow(QMainWindow):
         analysis_result = AnalysisResult.coerce(result)
         # 刷新页签会发出 currentChanged，先撤销上一批未绘制任务。
         self._pending_surface_tabs.clear()
-        for canvas in (self.surface_canvas, self.h_prime_surface_canvas, self.comparison_canvas):
+        for name in ("surface_canvas", "h_prime_surface_canvas", "comparison_canvas"):
+            canvas = vars(self).get(name)
             jobs = getattr(canvas, "_surface_jobs", None)
             if jobs is not None:
                 jobs.cancel()
@@ -2117,6 +2195,16 @@ class MainWindow(QMainWindow):
             self.k0_canvas.draw_spectrum(analysis_result.extras['bridgev2_k_axis'],
                 analysis_result.extras['bridgev2_spectrum'], analysis_result.k0_index,
                 f'{result_method} 联合拟合光谱幅值', k0_value=analysis_result.k0_value)
+            if analysis_result.extras.get('bridgev2_backend') == 'python':
+                if self._bridge_diagnostics_tab is None:
+                    from app.gui.bridge_diagnostics import BridgeDiagnosticsTab
+                    self._bridge_diagnostics_tab = BridgeDiagnosticsTab(self)
+                    self._bridge_diagnostics_tab.origin_button.clicked.connect(self._export_origin)
+                params = self._analysis_params
+                label = '本轮扫描'
+                if params is not None:
+                    label = self._origin_sample_name(params) or label
+                self._bridge_diagnostics_tab.set_result(analysis_result, label)
         elif analysis_result.extras.get('analysis_method') != 'sfv4':
             self.h_canvas.draw_map(analysis_result.h, str(analysis_result.extras.get("height_role", "Height")))
             self.phi0_canvas.draw_map(self._convert_map_for_display("phi0", analysis_result.phi0),
@@ -2141,9 +2229,14 @@ class MainWindow(QMainWindow):
 
     def _render_pending_surface_tab(self, index: int) -> None:
         """仅为当前页签构建全分辨率网格；新结果覆盖尚未绘制的旧结果。"""
+        page = self.tabs.widget(index)
+        # 仅预览 K0 时也可以切到其他空白图层，仍需提供与原版相同的画布和工具栏。
+        if page is not None and self.tabs.isVisible() and page.layout() is None:
+            name = next((key for key in self._canvas_keys if self._plot_tabs[key] is page), None)
+            if name is not None:
+                getattr(self, name + "_canvas")
         if self._result is None:
             return
-        page = self.tabs.widget(index)
         key = next((name for name in self._pending_surface_tabs
                     if self._plot_tabs[name] is page), None)
         if key is None:
@@ -2237,6 +2330,7 @@ class MainWindow(QMainWindow):
 
         if self._result is not None and self._result.extras.get('model_applied'):
             if getattr(self, '_model_pixel_window', None) is None:
+                from app.gui.model_diagnostics import ModelPixelWindow
                 self._model_pixel_window = ModelPixelWindow(self)
                 self._model_pixel_window.coordinates_changed.connect(self._handle_pixel_coordinates)
             self._model_pixel_window.update_model(self._analysis_cube, self._result, x, y, layer)
@@ -2251,6 +2345,7 @@ class MainWindow(QMainWindow):
                 global_k0_value = float(self._result["k0_value"])
 
         if self._pixel_window is None:
+            from app.gui.pixel_window import PixelAnalysisWindow
             self._pixel_window = PixelAnalysisWindow(self)
             self._pixel_window.coordinates_changed.connect(self._handle_pixel_coordinates)
         self._pixel_window.set_image_shape(*self._analysis_cube.shape[:2])
@@ -2336,6 +2431,7 @@ class MainWindow(QMainWindow):
         diagnostic_maps["phi0_map"] = np.asarray(self._result.phi0, dtype=np.float32)
 
         if self._fringe_profile_window is None:
+            from app.gui.fringe_profile_window import FringeProfileWindow
             self._fringe_profile_window = FringeProfileWindow(self)
         self._fringe_profile_window.update_profiles(
             data,
@@ -2360,6 +2456,60 @@ class MainWindow(QMainWindow):
         self.status_label.setText("公共 K0 失败")
         QMessageBox.critical(self, "公共 K0 失败", message)
         self._append_log(f"错误：{message}")
+
+    @staticmethod
+    def _origin_sample_name(params) -> str:
+        if params.data_source == "mat_file" and params.mat_path:
+            return Path(params.mat_path).stem
+        folder = Path(params.folder)
+        if folder.name.lower().startswith("round"):
+            return f"{folder.parent.name}_{folder.name}"
+        return folder.name
+
+    def _export_origin(self) -> None:
+        if self._origin_exporting is not None or self._result is None:
+            return
+        from app.gui.origin_export import OriginExport
+        from app.plotting.origin_data import collect_profiles
+
+        route = self._scan_trajectory_tab
+        if route is None or route.trajectory is None:
+            QMessageBox.warning(self, "Origin 工程", "当前结果没有有效扫描路线。")
+            return
+        centroid = self._result.extras.get("bridgev2_backend") == "python"
+        name = "扫描路线与重心版诊断" if centroid else "扫描路线"
+        params = self._analysis_params
+        if params:
+            name = f"{self._origin_sample_name(params)}_{name}"
+        filename, _ = QFileDialog.getSaveFileName(self, "导出 Origin 工程", f"{name}.opju", "Origin 工程 (*.opju)")
+        if not filename:
+            return
+        target = Path(filename)
+        if target.suffix.lower() != ".opju":
+            target = Path(filename + ".opju")
+            if target.exists() and QMessageBox.question(self, "覆盖工程", f"是否覆盖 {target.name}？") != QMessageBox.Yes:
+                return
+        try:
+            options = self._bridge_diagnostics_tab.figure_options() if centroid else None
+            profiles = collect_profiles(route.axes, result=self._result, options=options)
+        except (ValueError, KeyError, IndexError) as exc:
+            QMessageBox.warning(self, "Origin 数据准备失败", str(exc))
+            return
+        self._origin_exporting = OriginExport(target, profiles, self)
+        self._origin_exporting.finished.connect(self._origin_finished)
+        self._origin_exporting.start()
+
+    def _origin_finished(self) -> None:
+        job = self._origin_exporting
+        self._origin_exporting = None
+        job.progress.close()
+        job.progress.deleteLater()
+        job.deleteLater()
+        if job.error:
+            self._append_log(f"Origin 工程导出失败，{job.error}")
+            QMessageBox.warning(self, "Origin 工程导出失败", job.error)
+        else:
+            self._append_log(f"已导出 Origin 工程 {job.path}，共 {len(job.profiles)} 幅可编辑图。")
 
     def _export_text(self) -> None:
         """弹出数据导出对话框并执行文本导出。"""
@@ -2452,6 +2602,9 @@ class MainWindow(QMainWindow):
         if self._result.extras.get('analysis_method') in {'sfv4', *BRIDGE_MODES}:
             label = self._result_method_label(self._result)
             figure_options = [('h_prime_2d', label + ' 二维高度图'), ('h_prime_3d', label + ' 三维高度图')]
+            if self._result.extras.get('bridgev2_backend') == 'python':
+                from app.plotting.bridge_diagnostics import FIGURE_LABELS
+                figure_options.extend(FIGURE_LABELS.items())
         elif self._result.extras.get('analysis_method') in ANTIVIB_MODES:
             figure_options = [('h_prime_2d', 'Antivib 最终高度二维图'),
                               ('h_prime_3d', 'Antivib 最终高度三维图')]
@@ -2469,5 +2622,9 @@ class MainWindow(QMainWindow):
         if not folder:
             return
         # 直接调用统一图片导出函数，让导出能力与线程 worker 解耦。
-        paths = save_paper_figures(self._result, Path(folder), selected_keys=selected_keys)
+        from app.plotting.paper import save_paper_figures
+        options = {}
+        if self._result.extras.get('bridgev2_backend') == 'python' and self._bridge_diagnostics_tab is not None:
+            options["bridge_options"] = self._bridge_diagnostics_tab.figure_options()
+        paths = save_paper_figures(self._result, Path(folder), selected_keys=selected_keys, **options)
         self._append_log(f"图片已导出：{', '.join(str(path) for path in paths.values())}")

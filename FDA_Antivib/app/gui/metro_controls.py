@@ -3,7 +3,6 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QLabel, QPushButton, QSpinBox, QVBoxLayout, QWidget
 
 from app.gui.high2g_controls import High2GNewControls
-from app.gui.model_diagnostics import ModelMotionWindow
 from app.core.result_model import AnalysisResult
 from app.reconstruction.high2g_new_config import High2GNewConfig
 from app.reconstruction.metro_options import MetroOptions
@@ -90,6 +89,8 @@ class MetroControls(QWidget):
 
     def _show_scan(self) -> None:
         if self._result is not None:
+            from app.gui.model_diagnostics import ModelMotionWindow
+
             self.close_diagnostics()
             self._scan_window = ModelMotionWindow(self._result, self.window())
             self._scan_window.show()

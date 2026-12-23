@@ -59,6 +59,16 @@ class ScanTrajectory:
         return slice(max(0, int(observed[0])+1-OBSERVATION_PADDING_FRAMES),
                      min(self.nominal_nm.size, int(observed[-1])+OBSERVATION_PADDING_FRAMES+2))
 
+    def estimated_segments(self, confidence: NDArray[np.float64]) -> tuple[slice, ...]:
+        """每个受支持的步长连接两帧。连续区间各自保留首尾端点，不补名义帧。"""
+        steps = self._observed_indices(confidence)
+        valid = np.isfinite(self.estimated_nm)
+        steps = steps[valid[steps] & valid[steps + 1]]
+        if not steps.size:
+            raise ScanTrajectoryError('没有两端均有估计位置的观测步长。')
+        runs = np.split(steps, np.flatnonzero(np.diff(steps) > 1) + 1)
+        return tuple(slice(int(run[0]), int(run[-1]) + 2) for run in runs)
+
     def _observed_indices(self, confidence: NDArray[np.float64]) -> NDArray[np.int64]:
         values = np.asarray(confidence, dtype=float)
         interval_count = self.nominal_nm.size-1

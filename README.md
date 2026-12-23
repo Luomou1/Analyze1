@@ -2,13 +2,17 @@
 
 用于白光扫描干涉数据重建、平面分析和台阶分析的 Windows 桌面程序。界面基于 PySide6，数值计算使用 NumPy/SciPy/FINUFFT，二维和三维显示使用 Matplotlib 与 PyVista。运行时不需要安装 MetroPro，也不调用原厂 EXE/DLL 计算。
 
-当前版本 **v0.1.6**。新增 V8.3.1 BridgeV2 峰值和重心两种重建模式，支持自动估计或手动设置公共 K0。GFDA 的抗振改善仍待实测验收，项目未取得计量精度认证。
+当前版本 **v0.1.7**。安装时展开运行库，初次打开分析页或图层时加载相应组件。V8.3.1 BridgeV2 峰值和重心两种模式继续支持自动估计或手动设置公共 K0。GFDA 的抗振改善仍待实测验收，项目未取得计量精度认证。
 
 ## 下载与安装
 
-从 [v0.1.6 正式发布页](https://github.com/Luomou1/Analyze1/releases/tag/v0.1.6) 下载 `AnalysisProgram-0.1.6-setup.exe`。安装包适用于 Windows 10 1809 及以上和 Windows 11 x64，包含 Python 运行环境。安装时可选择目录，也可从程序内检查更新。
+从 [GitHub 最新正式版](https://github.com/Luomou1/Analyze1/releases/latest) 下载安装包。安装包适用于 Windows 10 1809 及以上和 Windows 11 x64，包含 Python 运行环境。安装时可选择目录，也可从程序内检查更新。
 
-**使用 BridgeV2 需要本机安装 MATLAB，并能在命令行运行 `matlab -batch`。** 打开“算法与运行”，在“重建算法”中选择峰值或重心。公共 K0 填 `0` 时自动计算，填正数时使用手动值，单位为 rad/μm。两版分别记住本次会话中的手动值。
+在“算法与运行”中选择 **V8.3.1 BridgeV2 重心**，程序用 NumPy 和 SciPy 原生重建。公共 K0 填 `0` 时自动计算，填正数时使用手动值，单位为 rad/μm。峰值版仍需本机 MATLAB。
+
+“重心版诊断”保留公共复频谱与干涉波形、扫描轨迹恢复、联合优化收敛三项视图，新增包络与覆盖情况、参考块对齐、位置与步长标准差、级次修正和参数更新五项视图。运行日志列出有观测支持的帧号区间。
+
+“扫描路线对比”和“重心版诊断”可导出可编辑的 Origin 工程。导出需要本机安装 Origin，并在 Origin 用户文件夹中放置 `Y轴折线.otpu`。曲线宽度为 2 pt，只有图上的坐标轴和图例使用英文。未安装 Origin 时仍可重建和查看诊断图。
 
 ## 从源码运行
 
@@ -23,7 +27,7 @@ cd FDA_Antivib
 ..\.venv\Scripts\python.exe main.py
 ```
 
-依赖以 [pyproject.toml](FDA_Antivib/pyproject.toml) 为准。三维窗口需要可用的 OpenGL 图形环境；无头测试结果不代表所有显卡上的显示兼容性。大型扫描会同时占用图像立方体、计算中间数组和全分辨率三维网格的内存。
+依赖以 [pyproject.toml](FDA_Antivib/pyproject.toml) 为准。若要从源码导出 Origin 工程，在同一环境运行 `python -m pip install originpro`。三维窗口需要可用的 OpenGL 图形环境，无头测试结果不代表所有显卡上的显示兼容性。大型扫描会同时占用图像立方体、计算中间数组和全分辨率三维网格的内存。
 
 ## 基本操作与单位
 
@@ -87,11 +91,13 @@ $env:PYVISTA_OFF_SCREEN = 'true'
 构建需要 PowerShell 7、PyInstaller 和 Inno Setup 6，`python` 应指向已安装项目依赖的环境。从 `FDA_Antivib` 执行：
 
 ```powershell
-python -m pip install pyinstaller
+python -m pip install pyinstaller originpro
 pwsh -File scripts/build_windows_exe.ps1
 ```
 
-脚本生成 `dist/分析程序.exe`，执行 `--smoke-test-imports` 检查，再生成 `dist/installer/分析程序-0.1.6-setup.exe`。上传时使用英文文件名 `AnalysisProgram-0.1.6-setup.exe`。新版本必须同步更新 `app/__init__.py` 和 `pyproject.toml`，完成测试、源码提交与标签后上传安装包，并核对远端大小和 SHA-256。
+脚本生成 `dist/分析程序/`，执行 `--smoke-test-imports` 和 `--smoke-test-bridgev2-centroid` 检查，再生成 `dist/installer/分析程序-0.1.7-setup.exe`。用户只需运行这一个安装包。免安装运行时请保留 `分析程序.exe` 和同级的 `_internal` 文件夹。
+
+上传时使用英文文件名 `AnalysisProgram-0.1.7-setup.exe`。新版本同步更新 `app/__init__.py` 和 `pyproject.toml`，完成测试、源码提交与标签后上传安装包，并核对远端大小和 SHA-256。
 
 ## 问题反馈与许可状态
 

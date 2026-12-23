@@ -3,8 +3,6 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import numpy as np
-from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
-from matplotlib.figure import Figure
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
@@ -13,7 +11,6 @@ from PySide6.QtWidgets import (
 
 from app.reconstruction.gfda_calibration import Calibration, save_calibration
 from app.reconstruction.gfda_phase import GfdaError
-from app.gui.mpl_font import configure_matplotlib_fonts
 
 
 class GfdaControls(QWidget):
@@ -131,6 +128,10 @@ class ScanWindow(QWidget):
     """显示恢复坐标、实际使用结果和每个步进的观测质量。"""
 
     def __init__(self, result: Mapping, parent: QWidget | None = None) -> None:
+        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+        from matplotlib.figure import Figure
+        from app.gui.mpl_font import configure_matplotlib_fonts
+
         super().__init__(parent, Qt.Tool)
         self.resize(880, 650)
         layout = QVBoxLayout(self)

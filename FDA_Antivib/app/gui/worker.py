@@ -31,6 +31,15 @@ from app.pipeline.session import AnalysisParams, AnalysisSession
 from app.plotting.paper import save_paper_figures
 
 
+def _frame_summary(mask) -> str:
+    """按最终位置的观测标记列出原始帧号，不能把两个条纹段之间的空白算入。"""
+    valid = np.asarray(mask, dtype=bool)
+    runs = np.flatnonzero(np.diff(np.r_[False, valid, False])).reshape(-1, 2)
+    intervals = [str(a+1) if a+1 == b else f"{a+1}–{b}" for a, b in runs]
+    summary = f"有效帧 {valid.sum()}/{valid.size}"
+    return summary + ("，原始帧号 " + "、".join(intervals) if intervals else "")
+
+
 def _describe_gfda_1(config: Gfda1Config, step_um: float, frames: int) -> str:
     """将正式分析与公共载频的日志绑定到同一个参数快照。"""
     length = config.window_length(step_um, frames)
@@ -65,7 +74,7 @@ class AnalysisWorker(QObject):
 
     def _resolve_sample_positions(self, sample_count: int) -> np.ndarray | None:
         """按采样模式解析并校验 sample positions。"""
-        if self.params.analysis_method == "sfv4":
+        if self.params.analysis_method in {"sfv4", CENTROID}:
             return None
         if self.params.sampling_mode != "nonuniform":
             return None
@@ -176,7 +185,8 @@ class AnalysisWorker(QObject):
                     self.log.emit('Antivib使用完整扫描与冻结预设；独立时域后端和AS后端按名称分别执行。')
                 elif self.params.analysis_method in BRIDGE_MODES:
                     scale = '全帧自动 K0' if not self.params.fixed_k0 else f'手动 K0={self.params.fixed_k0:g} rad/μm'
-                    self.log.emit(f'{BRIDGE_MODES[self.params.analysis_method]} 使用全部 {cube.shape[-1]} 帧，{scale}。正在启动本机 MATLAB。')
+                    backend = '正在运行原生联合重建。' if self.params.analysis_method == CENTROID else '正在启动本机 MATLAB。'
+                    self.log.emit(f'{BRIDGE_MODES[self.params.analysis_method]} 使用全部 {cube.shape[-1]} 帧，{scale}。{backend}')
                 elif self.params.analysis_method == 'sfv4':
                     self.log.emit(f'SF-V4 使用全部 {cube.shape[-1]} 帧，在原生 {cube.shape[0]} × {cube.shape[1]} 像素上重建')
                 elif self.params.analysis_method == 'lg_jpr_v02':
@@ -240,10 +250,17 @@ class AnalysisWorker(QObject):
                 state = '已收敛' if result['bridgev2_converged'] else '未收敛，' + result['bridgev2_termination']
                 self.log.emit(f"{BRIDGE_MODES[analysis_method]} {state}，K0={result['k0_value']:.6f} rad/μm，"
                               f"有效高度 {np.isfinite(result['h_prime']).sum():,} 像素。")
+                self.log.emit(_frame_summary(result['bridgev2_support']))
+                check = result.get('bridgev2_fit', {}).get('orderCheck')
+                if check:
+                    pairs = '、'.join(f'{f}–{f+1}' for f in check['fromFrames'])
+                    choice = '采用重新拟合结果' if check['accepted'] else '保留原解'
+                    self.log.emit(f'条纹级次复核，第 {pairs} 帧，{choice}。')
                 if result['bridgev2_bridged']:
                     self.log.emit('条纹分段，段间位置依赖输入步长。暗区位移无独立观测。')
             elif analysis_method == 'sfv4':
                 self.log.emit(f"SF-V4 全图重建完成，有效像素 {result['sfv4_calibration']['finite_pixels']:,}")
+                self.log.emit(_frame_summary(result['sfv4_support']))
             elif analysis_method == 'lg_jpr_v02':
                 self.log.emit(f"LG-JPR v0.2分析完成，使用完整{cube.shape[2]}帧原始计数。")
             else:
@@ -348,6 +365,8 @@ class GlobalK0Worker(QObject):
 
     def _resolve_sample_positions(self, sample_count: int) -> np.ndarray | None:
         """在非均匀采样模式下加载并校验 scan_log 位移数据。"""
+        if self.analysis_method == CENTROID:
+            return None
         if self.sampling_mode != "nonuniform":
             return None
         if self.scan_log_path is None:

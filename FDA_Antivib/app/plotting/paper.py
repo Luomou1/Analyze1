@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 import matplotlib.pyplot as plt
+from matplotlib.figure import Figure
 import numpy as np
 
 from app.core.result_model import AnalysisResult
@@ -51,6 +52,8 @@ def save_paper_figures(
     result: AnalysisResult | Mapping[str, Any],
     output_dir: Path,
     selected_keys: list[str] | None = None,
+    *,
+    bridge_options: Mapping[str, Any] | None = None,
 ) -> dict[str, Path]:
     output_dir.mkdir(parents=True, exist_ok=True)
     _apply_paper_style()
@@ -64,7 +67,22 @@ def save_paper_figures(
         if selected_keys is None:
             keys_to_export = {'h_prime_2d', 'h_prime_3d'}
         else:
-            keys_to_export.intersection_update({'h_prime_2d', 'heightMap_prime_2d', 'h_prime_3d'})
+            allowed = {'h_prime_2d', 'heightMap_prime_2d', 'h_prime_3d'}
+            if analysis_result.extras.get('bridgev2_backend') == 'python':
+                from app.plotting.bridge_diagnostics import FIGURE_LABELS, TRAJECTORY, draw_bridge_figure
+                from app.plotting.bridge_panels import ALIGNMENT, UPDATES
+                options = bridge_options or {}
+                for key in FIGURE_LABELS:
+                    if key in keys_to_export:
+                        rows = len(options.get("traces", ())) if key == TRAJECTORY else 1
+                        if key in (ALIGNMENT, UPDATES):
+                            rows = 3
+                        figure = Figure(figsize=(9.4, max(5.8, 2.05 * rows + .9)), layout="constrained")
+                        draw_bridge_figure(figure, key, analysis_result, **options)
+                        path = output_dir / f"{key}{suffix}.png"
+                        figure.savefig(path, dpi=300)
+                        figure_paths[key] = path
+            keys_to_export.intersection_update(allowed)
 
     if "h_2d" in keys_to_export:
         fig, ax = plt.subplots(figsize=(6.4, 5.0), dpi=240)

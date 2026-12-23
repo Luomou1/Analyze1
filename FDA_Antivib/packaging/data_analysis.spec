@@ -20,7 +20,6 @@ a = Analysis(
     binaries=collect_dynamic_libs("finufft"),
     datas=[(str(ROOT / "assets" / "app_icon.ico"), "assets"),
            (str(ROOT.parent / "探索" / "v8_3_1_bridgev2_peak.m"), "assets"),
-           (str(ROOT.parent / "探索" / "v8_3_1_bridgev2_centroid.m"), "assets"),
            *collect_data_files("app.reconstruction", includes=["**/*.json"]),
            *collect_data_files("app.reconstruction.jpr_v02_runtime", include_py_files=True,
                                excludes=["**/__pycache__/**", "**/*.pyc", "**/*.nbc", "**/*.nbi"])],
@@ -48,14 +47,14 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
+    exclude_binaries=True,
+    contents_directory="_internal",
     name="分析程序",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,
     upx_exclude=[],
     runtime_tmpdir=None,
     console=False,
@@ -65,4 +64,14 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon=str(ROOT / "assets" / "app_icon.ico"),
+)
+
+# 安装器一次性释放依赖。保留 PyInstaller 的相对路径，Qt 插件和 MATLAB 内核按原路径加载。
+dist = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    name="分析程序",
 )

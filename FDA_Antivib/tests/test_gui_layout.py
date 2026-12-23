@@ -127,13 +127,14 @@ def test_navigation_widgets_expose_visual_state(qtbot) -> None:
     assert status_pill.text() == "正在分析"
 
 
-def test_scan_step_accepts_five_decimal_places(qtbot, safe_main_window) -> None:
+def test_scan_step_accepts_six_decimal_places(qtbot, safe_main_window) -> None:
     window = safe_main_window()
     qtbot.addWidget(window)
-    assert window.step_size.decimals() == 5
-    assert window.step_size.minimum() == pytest.approx(0.00001)
-    window.step_size.setValue(0.00001)
-    assert window.step_size.value() == pytest.approx(0.00001)
+    assert window.step_size.decimals() == 6
+    assert window.step_size.minimum() == pytest.approx(0.000001)
+    for step in (0.000001, 0.00001, 0.050001):
+        window.step_size.setValue(step)
+        assert window.step_size.value() == pytest.approx(step)
 
 
 def test_surface_tab_builds_only_once_for_latest_result(qtbot, safe_main_window):
@@ -166,24 +167,32 @@ def test_main_window_uses_guided_console_layout(qtbot, safe_main_window) -> None
 
     assert window.minimumWidth() == 1180
     assert window.minimumHeight() == 760
-    assert window.main_pages.count() == 4
+    assert window.main_pages.count() == 5
     assert window.parameter_stack.count() == 2
-    assert len(window.global_nav_buttons) == 4
+    assert len(window.global_nav_buttons) == 5
     assert [button.text() for button in window.global_nav_buttons] == [
         "工作台",
         "平面分析",
         "台阶分析",
+        "对比分析",
         "设置",
     ]
-    assert window.main_pages.widget(1) is window.plane_analysis_page
-    assert window.main_pages.widget(2) is window.step_analysis_page
+    for index, name in enumerate(("plane_analysis_page", "step_analysis_page", "comparison_analysis_page"), 1):
+        assert name not in vars(window)
+        window.global_nav_buttons[index].click()
+        assert window.main_pages.currentWidget() is getattr(window, name)
+    window.global_nav_buttons[0].click()
     assert len(window.step_buttons) == 2
     assert window.theme_combo.count() == 3
     assert window.theme_combo.currentData() == "light"
     assert window.image_intensity_mode.currentData() == "mono12_uint16"
     assert window.analysis_window_name.currentData() == "none"
     assert [window.analysis_method.itemData(i) for i in range(window.analysis_method.count())] == [
-        "normal", "high", "high1g", "high2g", "gfda",
+        "normal", "high", "high1g", "high2g", "high2g-new", "high2g-64",
+        "gfda", "gfda_1", "lg", "lg_jpr_v02", "sfv4",
+        "v8_3_1_bridgev2_peak", "v8_3_1_bridgev2_centroid",
+        "antivib", "antivib_as", "antivib_v02", "antivib_as_v02", "antivib_v03",
+        "gfda-metro", "modelfit", "originmodelfit", "fda",
     ]
     window.analysis_method.setCurrentIndex(window.analysis_method.findData("high2g"))
     assert window.analysis_mode_label.text() == "High 2G"
@@ -204,9 +213,11 @@ def test_main_window_uses_guided_console_layout(qtbot, safe_main_window) -> None
     assert not window.start_button.isEnabled()
     assert window.findChildren(QSplitter) == []
     assert window.rail_log.maximumBlockCount() == 120
-    assert window.active_range_label.parentWidget() is window.step_rail
-    assert window.auto_k0_value_label.parentWidget() is window.step_rail
-    assert window.layer_label.parentWidget() is window.step_rail
+    for label, group in ((window.active_range_label, window.active_range_summary),
+                         (window.auto_k0_value_label, window.k0_summary),
+                         (window.layer_label, window.readout_group)):
+        assert label.parentWidget() is group
+        assert group.parentWidget() is window.step_rail
     assert window.export_text_button.parentWidget() is window.step_rail
     assert window.export_figures_button.parentWidget() is window.step_rail
     assert window.step_rail.layout().itemAt(window.step_rail.layout().count() - 1).widget() is window.rail_log
@@ -218,11 +229,12 @@ def test_main_window_closes_all_pyvista_canvases(qtbot, safe_main_window) -> Non
     window = safe_main_window()
     qtbot.addWidget(window)
 
+    # 关闭前保留已创建画布的引用。关闭后访问按需加载的属性会创建新画布。
+    canvases = (window.surface_canvas, window.h_prime_surface_canvas, window.comparison_canvas)
+    assert not any(canvas.shutdown_called for canvas in canvases)
     window.close()
 
-    assert window.surface_canvas.shutdown_called
-    assert window.h_prime_surface_canvas.shutdown_called
-    assert window.comparison_canvas.shutdown_called
+    assert all(canvas.shutdown_called for canvas in canvases)
 
 
 def test_aux_window_presentation_does_not_steal_focus(qtbot, safe_main_window) -> None:

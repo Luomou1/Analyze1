@@ -1,4 +1,4 @@
-"""GFDA-1 结果预览中的累计扫描路线及 Origin 数据导出。"""
+"""累计扫描路线对比及 Origin 数据导出。"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -29,11 +29,15 @@ class ScanTrajectoryTab(QWidget):
         self.export_button.setAccessibleName('导出图示范围内的帧号及名义和估计累计路径供 Origin 绘图')
         self.export_button.setEnabled(False)
         self.export_button.clicked.connect(self._export)
+        self.origin_button = QPushButton('导出 Origin 工程')
+        self.origin_button.setEnabled(False)
+        self.origin_button.setToolTip('保存可编辑的扫描路线和本轮重心版诊断图（.opju）')
         self.status = QLabel('完成重建后可查看扫描路线')
         self.method = 'gfda_1'
         self.status.setWordWrap(True)
         actions = QHBoxLayout()
         actions.addWidget(self.status, 1)
+        actions.addWidget(self.origin_button)
         actions.addWidget(self.export_button)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -47,6 +51,7 @@ class ScanTrajectoryTab(QWidget):
         self.trajectory = None
         self._selected = None
         self.export_button.setEnabled(False)
+        self.origin_button.setEnabled(False)
         self.axes.clear()
         try:
             if method in BRIDGE_MODES:
@@ -57,9 +62,12 @@ class ScanTrajectoryTab(QWidget):
                         or not np.isfinite(nominal).all() or np.isinf(fitted).any()):
                     raise ScanTrajectoryError(f'{BRIDGE_MODES[method]} 扫描坐标的维度或数值异常。')
                 trajectory = ScanTrajectory((nominal-nominal[0])*1000, (fitted-nominal[0])*1000)
+                segments = trajectory.estimated_segments(confidence)
+                selected = slice(segments[0].start, segments[-1].stop)
             else:
                 trajectory = ScanTrajectory.from_positions(nominal_um, estimated_um)
-            selected = trajectory.observed_position_slice(confidence)
+                selected = trajectory.observed_position_slice(confidence)
+                segments = (selected,)
         except ScanTrajectoryError as error:
             self.axes.axis('off')
             self.axes.text(.5, .5, str(error), ha='center', va='center', transform=self.axes.transAxes)
@@ -69,10 +77,14 @@ class ScanTrajectoryTab(QWidget):
         self.trajectory = trajectory
         self._selected = selected
         self.axes.axis('on')
-        # confidence[f]表示第f+1到f+2帧的观测，按导出表约定标在后一个帧号。
-        frames = np.arange(1, trajectory.nominal_nm.size+1)[selected]
-        self.axes.plot(frames, trajectory.nominal_nm[selected], label='名义扫描路线', color='#0000ff', linestyle='--')
-        self.axes.plot(frames, trajectory.estimated_nm[selected], label='估计扫描路线', color='#ff0000', linestyle='-')
+        # 两条线共用原始帧号和相同区间，避免跨越无观测步长连线。
+        frame_ids = np.arange(1, trajectory.nominal_nm.size+1)
+        frames = frame_ids[selected]
+        for i, segment in enumerate(segments):
+            self.axes.plot(frame_ids[segment], trajectory.nominal_nm[segment], color='#0000ff',
+                           linestyle='--', label='名义扫描路线' if i == 0 else None)
+            self.axes.plot(frame_ids[segment], trajectory.estimated_nm[segment], color='#ff0000',
+                           linestyle='-', label='估计扫描路线' if i == 0 else None)
         self.axes.set_title('名义与估计扫描路线')
         self.axes.set_xlabel('Frame')
         self.axes.set_ylabel('Position(nm)')
@@ -82,16 +94,18 @@ class ScanTrajectoryTab(QWidget):
         self.axes.legend(loc='best')
         self.canvas.draw_idle()
         observed_frames = np.flatnonzero(np.asarray(confidence) > 0)+2
-        self.status.setText(f'观测区间：{observed_frames[0]}～{observed_frames[-1]}帧；'
-                            f'显示：{frames[0]}～{frames[-1]}帧，两端为名义步长。'
-                            '纵轴为从扫描起点累计的位置；导出范围与图中一致，仅含帧号、名义累计路径和估计累计路径。')
-        if method == 'sfv4':
+        if method in BRIDGE_MODES:
+            self.status.setText(f'{BRIDGE_MODES[method]} · 第 {frames[0]}–{frames[-1]} 帧'
+                                f' · {len(segments)} 段有效轨迹')
+        elif method == 'sfv4':
             self.status.setText(f'SF-V4 · 有效参考区覆盖帧 {observed_frames[0]-1}–{observed_frames[-1]}'
                                 f'  ·  显示帧 {frames[0]}–{frames[-1]}')
-        elif method in BRIDGE_MODES:
-            self.status.setText(f'{BRIDGE_MODES[method]} · 有观测支持的步长 {observed_frames.size} 个。'
-                                '曲线在无观测区断开，导出值为 NaN。')
+        else:
+            self.status.setText(f'观测区间：{observed_frames[0]}～{observed_frames[-1]}帧；'
+                                f'显示：{frames[0]}～{frames[-1]}帧，两端为名义步长。'
+                                '纵轴为从扫描起点累计的位置；导出范围与图中一致，仅含帧号、名义累计路径和估计累计路径。')
         self.export_button.setEnabled(True)
+        self.origin_button.setEnabled(True)
 
     def _export(self) -> None:
         if self.trajectory is None or self._selected is None:

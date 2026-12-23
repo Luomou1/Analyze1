@@ -1,4 +1,4 @@
-"""桥接工作流的界面、单位、K0 预览和可选 MATLAB 端到端回归。"""
+"""桥接工作流的界面、单位、K0 预览与端到端回归。"""
 from pathlib import Path
 import os
 import shutil
@@ -117,18 +117,23 @@ def test_only_two_bridgev2_algorithms_are_registered():
 
 
 @pytest.mark.parametrize("mode", [PEAK, CENTROID])
-def test_reject_invalid_before_matlab(monkeypatch, mode):
+def test_validation_and_matlab_dependency(monkeypatch, mode):
     monkeypatch.setattr(shutil, 'which', lambda _: None)
     with pytest.raises(ValueError, match='K0'):
         analyze(sample_cube(), .05, mode, common_k0=50)
     with pytest.raises(ValueError, match='计数'):
         analyze(sample_cube()*16, .05, mode)
-    with pytest.raises(RuntimeError, match='MATLAB'):
-        analyze(sample_cube(), .05, mode)
+    if mode == PEAK:
+        with pytest.raises(RuntimeError, match='MATLAB'):
+            analyze(sample_cube(), .05, mode)
+    else:
+        assert analyze(sample_cube(), .05, mode)["bridgev2_backend"] == "python"
 
 
-@pytest.mark.skipif(not shutil.which('matlab'), reason='本机未安装 MATLAB')
-@pytest.mark.parametrize("mode,power", [(PEAK, 16), (CENTROID, 2)])
+@pytest.mark.parametrize("mode,power", [
+    pytest.param(PEAK, 16, marks=pytest.mark.skipif(not shutil.which('matlab'), reason='本机未安装 MATLAB')),
+    (CENTROID, 2),
+])
 def test_automatic_manual_real_process_and_export(tmp_path, mode, power):
     from app.core.result_model import AnalysisResult
     from app.pipeline.session import AnalysisParams, AnalysisSession
