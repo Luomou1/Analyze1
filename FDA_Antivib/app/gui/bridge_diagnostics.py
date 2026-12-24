@@ -178,7 +178,7 @@ class BridgeDiagnosticsTab(QWidget):
         elif kind == WAVEFORM:
             self._status.setText(f"初始与最终复谱直接合成公共波形 · {self.reference_select.currentText()} 残差取最长连续拟合段")
         elif kind == EXTENSION:
-            self._status.setText("从首末有效帧按初始化帧间隔向外延拓。预测段不参与求高、有效步长统计和真值评分。")
+            self._status.setText("步长实线为有效估计，虚线为预测。首尾沿用初始化间隔，内部暗区沿用原模型。预测段不参与求高或评分。")
         elif kind == VALIDATION:
             val = extra["bridgev2_validation"]
             if "rms" in val:

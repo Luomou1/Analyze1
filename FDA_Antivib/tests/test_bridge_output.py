@@ -4,6 +4,47 @@ import numpy as np
 import pytest
 
 
+def test_full_step_view_and_origin_keep_predictions_out_of_observations():
+    from types import SimpleNamespace
+    from matplotlib.figure import Figure
+    from app.plotting.bridge_diagnostics import Trajectory, TRAJECTORY, EXTENSION, ORDER, draw_bridge_figure
+    from app.plotting.bridge_panels import panel_profiles
+    from app.plotting.bridge_profiles import extension_profiles
+    from app.plotting.origin_data import trajectory_profiles
+    from app.plotting.origin_project import _legend_name
+
+    z = np.cumsum([0, 49, 52, 48, 46, 53, 50, 51, 49, 48, 54, 47])
+    valid = np.isin(np.arange(z.size), [2, 3, 4, 7, 8, 9])
+    measured = np.where(valid, z, np.nan)
+    steps = np.diff(measured)
+    nominal = np.arange(len(z))*50
+    data = dict(scan_positions_used_um=measured/1000, scan_positions_raw_um=nominal/1000,
+                scan_position_correction_um=(measured-nominal)/1000, nominal_step_um=.05,
+                scan_step_used_um=steps/1000, bridgev2_model_positions_um=z/1000,
+                bridgev2_support=valid, bridgev2_fit={})
+    result = SimpleNamespace(extras=data)
+    trace = Trajectory.from_result(result, "测试轮次")
+    for kind, panel, offset in (
+        (EXTENSION, list(extension_profiles(result))[1], 0),
+        (ORDER, panel_profiles(result, ORDER)[1], 0),
+        (TRAJECTORY, trajectory_profiles([trace])[1], 50),
+    ):
+        actual, predicted = panel.curves
+        np.testing.assert_allclose(steps-offset, actual.y)
+        assert "Predicted" == _legend_name(predicted.name)
+        assert len(steps) == len(actual.x)
+        for i in np.flatnonzero(~np.isfinite(steps)):
+            np.testing.assert_allclose([z[i+1]-z[i]-offset], predicted.y[predicted.x == i+2])
+        fig = Figure()
+        draw_bridge_figure(fig, kind, result)
+        lines = [l for l in fig.axes[-1].lines if not l.get_label().startswith("_")]
+        assert ["-", "--"] == [l.get_linestyle() for l in lines]
+        assert [2., 2.] == [l.get_linewidth() for l in lines]
+        np.testing.assert_allclose(predicted.y, lines[-1].get_ydata())
+    assert len(trajectory_profiles([trace.with_truth(nominal)])[1].curves) == 1
+    np.testing.assert_equal(steps/1000, data["scan_step_used_um"])
+
+
 def test_order_check_keeps_gaps_and_reverse_motion():
     from app.reconstruction.bridge_centroid.joint import _order_shift
 

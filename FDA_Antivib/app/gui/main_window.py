@@ -1968,10 +1968,11 @@ class MainWindow(QMainWindow):
         thread.started.connect(worker.run)
         if task == "check":
             worker.finished.connect(self._handle_update_check_finished)
+            worker.failed.connect(self._handle_update_failed)
         else:
             worker.progress.connect(self._handle_update_download_progress)
             worker.finished.connect(self._handle_update_download_finished)
-        worker.failed.connect(self._handle_update_failed)
+            worker.failed.connect(self._handle_download_failed)
         worker.finished.connect(thread.quit)
         worker.failed.connect(thread.quit)
         thread.finished.connect(worker.deleteLater)
@@ -1981,6 +1982,9 @@ class MainWindow(QMainWindow):
 
     def _finalize_update_thread(self) -> None:
         """恢复更新按钮状态并释放 worker 引用。"""
+        # 检查线程退出时，确认弹窗可能已经启动了另一个下载线程。
+        if self.sender() is not self._update_thread:
+            return
         self._update_thread = None
         self._update_worker = None
         if hasattr(self, "update_button"):
@@ -2058,6 +2062,10 @@ class MainWindow(QMainWindow):
         """展示更新失败原因。"""
         QMessageBox.warning(self, "检查更新失败", message)
         self._append_log(f"检查更新失败：{message}")
+
+    def _handle_download_failed(self, message: str) -> None:
+        self._append_log(f"下载更新包失败：{message}")
+        QMessageBox.warning(self, "下载更新包失败", message)
 
     def closeEvent(self, event) -> None:
         """关闭主窗口前停止 PyVista 渲染并释放 VTK/OpenGL 资源。"""

@@ -97,6 +97,19 @@ def _alignment_profiles(data, frames):
         yield Profile(title, "相对位移", "归一化灰度", (*curves, model), xunit="nm", x_range=limits)
 
 
+def predicted_steps(frames, measured, model):
+    """仅为画图取缺失步长。每段虚线与两侧实线共用端点，不跨越有效区。"""
+    missing = ~np.isfinite(measured) & np.isfinite(model)
+    if not missing.any():
+        return ()
+    starts, stops = np.flatnonzero(np.diff(np.r_[False, missing, False])).reshape(-1, 2).T
+    values = np.where(missing, model, measured)
+    parts = [slice(max(0, a-1), min(len(values), b+1)) for a, b in zip(starts, stops)]
+    x = np.concatenate([np.r_[frames[s], np.nan] for s in parts])[:-1]
+    y = np.concatenate([np.r_[values[s], np.nan] for s in parts])[:-1]
+    return (Curve("预测步长", x, y),)
+
+
 def _order_profiles(data, frames):
     fit = data["bridgev2_fit"]
     check = fit.get("orderCheck")
@@ -117,6 +130,7 @@ def _order_profiles(data, frames):
         inc = (Curve("保留原解", frames[1:], steps),)
         prefix = "级次复核保留原解" if check else "未触发级次修正"
     yield Profile(prefix+"位置偏差", "原始帧号", "相对名义位置", pos, yunit="nm")
+    inc += predicted_steps(frames[1:], steps, np.diff(data["bridgev2_model_positions_um"])*1000)
     yield Profile(prefix+"相邻步长", "原始帧号（后一帧）", "相邻步长", inc, yunit="nm")
 
 

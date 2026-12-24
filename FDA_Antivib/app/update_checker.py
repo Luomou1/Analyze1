@@ -2,12 +2,15 @@ from __future__ import annotations
 
 """GitHub Releases 在线更新检查与下载。"""
 
+import hashlib
+import http.client
 import json
 import os
 import re
-import shutil
 import tempfile
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +20,9 @@ from app import APP_NAME
 
 RELEASE_API_URL = "https://api.github.com/repos/Luomou1/Analyze1/releases/latest"
 USER_AGENT = "Analyze1-updater"
+_RETRY_LIMIT = 5
+_RANGE_SIZE = 8 * 1024 * 1024
+_READ_SIZE = 128 * 1024
 INSTALLER_PATTERNS = (
     "AnalysisProgram-*-setup.exe",
     "AnalysisProgram-*-setup.exe.part",
@@ -44,6 +50,18 @@ class UpdateInfo:
     asset_size: int | None
     update_available: bool
     cached_path: Path | None = None
+    sha256: str = ""
+    asset_api_url: str = ""
+
+
+def _open_update(request: urllib.request.Request, timeout: float):
+    # urllib 按 URL 协议选择代理。仅配置 ALL_PROXY 时，不会自动为 HTTPS 选用它。
+    proxies = urllib.request.getproxies()
+    proxy = proxies.get("all", "")
+    if not proxies.get("https") and proxy.lower().startswith(("http://", "https://")):
+        handler = urllib.request.ProxyHandler({"https": proxy})
+        return urllib.request.build_opener(handler).open(request, timeout=timeout)
+    return urllib.request.urlopen(request, timeout=timeout)
 
 
 def _request_json(url: str, timeout: float = 12.0) -> dict:
@@ -54,8 +72,14 @@ def _request_json(url: str, timeout: float = 12.0) -> dict:
             "User-Agent": USER_AGENT,
         },
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return json.loads(response.read().decode("utf-8"))
+    for attempt in range(3):
+        try:
+            with _open_update(request, timeout) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except (OSError, http.client.HTTPException) as exc:
+            if attempt == 2 or (isinstance(exc, urllib.error.HTTPError) and exc.code < 500):
+                raise
+            time.sleep(attempt + 1)
 
 
 def _version_parts(version: str) -> tuple[int, ...]:
@@ -122,6 +146,16 @@ def cleanup_cached_installers(roots: list[Path] | None = None) -> list[Path]:
     return removed
 
 
+def _verified(path: Path, size: int, digest: str) -> bool:
+    if not digest or not path.is_file() or path.stat().st_size != size:
+        return False
+    checksum = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024*1024), b""):
+            checksum.update(block)
+    return checksum.hexdigest() == digest
+
+
 def check_latest_update(current_version: str) -> UpdateInfo:
     """查询 GitHub 最新 Release，并返回是否需要更新。"""
     try:
@@ -132,6 +166,8 @@ def check_latest_update(current_version: str) -> UpdateInfo:
         raise RuntimeError(f"检查更新失败：HTTP {exc.code}") from exc
     except urllib.error.URLError as exc:
         raise RuntimeError(f"检查更新失败：{exc.reason}") from exc
+    except (OSError, http.client.HTTPException) as exc:
+        raise RuntimeError("连接 GitHub 中断，请重新检查更新。") from exc
 
     latest_version = str(release.get("tag_name") or release.get("name") or "").strip()
     if not latest_version:
@@ -139,11 +175,15 @@ def check_latest_update(current_version: str) -> UpdateInfo:
 
     asset = _pick_release_asset(list(release.get("assets") or []))
     asset_name = str(asset.get("name")) if asset else None
+    if asset_name and (Path(asset_name).name != asset_name or ":" in asset_name):
+        raise RuntimeError("安装包名称无效。")
+    digest = str(asset.get("digest") or "").lower() if asset else ""
+    sha256 = digest[7:] if re.fullmatch(r"sha256:[0-9a-f]{64}", digest) else ""
     asset_size = int(asset["size"]) if asset and asset.get("size") is not None else None
     cached_path = None
     if asset_name and asset_size is not None:
         candidate = update_cache_dir() / asset_name
-        if candidate.exists() and candidate.stat().st_size == asset_size:
+        if _verified(candidate, asset_size, sha256):
             cached_path = candidate
 
     return UpdateInfo(
@@ -156,39 +196,106 @@ def check_latest_update(current_version: str) -> UpdateInfo:
         asset_size=asset_size,
         update_available=is_newer_version(latest_version, current_version),
         cached_path=cached_path,
+        sha256=sha256,
+        asset_api_url=str(asset.get("url") or "") if asset else "",
     )
 
 
+def _response_range(response, start: int, end: int, size: int) -> tuple[int, int]:
+    """核对响应对应的字节区间。服务器忽略 Range 时只能整包重写。"""
+    if response.status == 200:
+        first, last = 0, size-1
+    elif response.status == 206:
+        value = response.headers.get("Content-Range", "")
+        match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", value)
+        if not match:
+            raise OSError("未收到有效的字节范围")
+        first, last, total = map(int, match.groups())
+        if first != start or not first <= last <= end or total != size:
+            raise OSError("安装包分段位置不符")
+    else:
+        raise OSError(f"HTTP {response.status}")
+    length = response.headers.get("Content-Length")
+    if length is not None and str(last-first+1) != length:
+        raise OSError("安装包分段长度不符")
+    return first, last
+
+
+def _fetch_range(url: str, part: Path, start: int, size: int, report: Callable[[int], None]) -> str:
+    end = min(start + _RANGE_SIZE, size) - 1
+    request = urllib.request.Request(url, headers={
+        "User-Agent": USER_AGENT, "Accept": "application/octet-stream",
+        "Range": f"bytes={start}-{end}", "Accept-Encoding": "identity",
+    })
+    with _open_update(request, 20) as response:
+        first, last = _response_range(response, start, end, size)
+        with part.open("ab" if first else "wb") as output:
+            offset = first
+            while offset <= last:
+                block = response.read(min(_READ_SIZE, last-offset+1))
+                if not block:
+                    raise OSError("安装包传输提前中断")
+                output.write(block)
+                offset += len(block)
+                report(min(99, 100*offset//size))
+        # 只在本次下载内复用 GitHub 返回的临时地址，过期时重新申请。
+        return response.url
+
+
 def download_update(info: UpdateInfo, progress_callback: Callable[[int], None] | None = None) -> Path:
-    """下载更新包；若缓存文件大小匹配则直接复用。"""
-    if info.cached_path is not None and info.cached_path.exists():
-        if progress_callback is not None:
-            progress_callback(100)
-        return info.cached_path
+    """在同一版本和 SHA-256 下续传，完整核验后才允许启动安装。"""
     if not info.download_url or not info.asset_name:
         raise RuntimeError("当前 Release 没有可下载的安装包。")
-
+    size = info.asset_size
+    if not size or size < 1 or not re.fullmatch(r"[0-9a-f]{64}", info.sha256):
+        raise RuntimeError("GitHub 未提供有效的安装包大小或 SHA-256 校验信息，请重新检查更新。")
+    urls = [u for u in (info.download_url, info.asset_api_url)
+            if u.startswith(("https://github.com/Luomou1/Analyze1/releases/download/",
+                             "https://api.github.com/repos/Luomou1/Analyze1/releases/assets/"))]
+    if not urls or Path(info.asset_name).name != info.asset_name or ":" in info.asset_name:
+        raise RuntimeError("安装包来源或名称无效。")
     target = update_cache_dir() / info.asset_name
-    part = target.with_suffix(target.suffix + ".part")
-    request = urllib.request.Request(info.download_url, headers={"User-Agent": USER_AGENT})
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response, part.open("wb") as output:
-            total = int(response.headers.get("Content-Length") or info.asset_size or 0)
-            downloaded = 0
-            while True:
-                chunk = response.read(1024 * 512)
-                if not chunk:
-                    break
-                output.write(chunk)
-                downloaded += len(chunk)
-                if total and progress_callback is not None:
-                    progress_callback(min(99, int(downloaded * 100 / total)))
-        if info.asset_size is not None and part.stat().st_size != info.asset_size:
-            raise RuntimeError("安装包下载不完整，请稍后重试。")
-        shutil.move(str(part), str(target))
-        if progress_callback is not None:
-            progress_callback(100)
+    previous = -1
+
+    def report(percent: int) -> None:
+        nonlocal previous
+        if progress_callback is not None and previous != percent:
+            progress_callback(percent)
+        previous = percent
+
+    if _verified(target, size, info.sha256):
+        report(100)
         return target
-    finally:
-        if part.exists():
-            part.unlink(missing_ok=True)
+
+    # 旧版启动时会清理 *.exe.part。按摘要区分断点，防止同名安装包换版后拼接旧数据。
+    part = target.with_name(f"{target.name}.{info.sha256}.part")
+    if part.exists() and part.stat().st_size > size:
+        part.write_bytes(b"")
+    url = urls[0]
+    failures = 0
+    while True:
+        start = part.stat().st_size if part.exists() else 0
+        if start == size:
+            break
+        report(100*start//size)
+        try:
+            direct = _fetch_range(url, part, start, size, report)
+            parsed = urllib.parse.urlsplit(direct)
+            if parsed.scheme == "https" and parsed.hostname == "release-assets.githubusercontent.com":
+                url = direct
+            failures = 0
+        except (OSError, http.client.HTTPException) as exc:
+            if getattr(exc, "filename", None):
+                raise RuntimeError("无法写入更新缓存，请检查磁盘空间和目录权限。") from exc
+            failures += 1
+            if failures >= _RETRY_LIMIT:
+                raise RuntimeError("连接 GitHub 下载服务中断，已保留下载进度。再次点击“检查更新”可续传。") from exc
+            url = urls[failures % len(urls)]
+            time.sleep(min(failures, 3))
+
+    if not _verified(part, size, info.sha256):
+        part.write_bytes(b"")
+        raise RuntimeError("安装包 SHA-256 校验失败，已阻止安装。请重新检查更新。")
+    part.replace(target)
+    report(100)
+    return target

@@ -41,9 +41,9 @@ def trajectory_profiles(traces):
         values = tuple(_curve(line, line.get_label()) for line in _line_data(position))
         profiles.append(Profile(f"扫描位置偏差 {trace.label}", "原始帧号", "相对名义位置", values, yunit="nm"))
         name = "步长误差" if trace.truth_nm is not None else "步长偏差"
-        delta = _line_data(step)[0]
+        delta = tuple(_curve(line, line.get_label()) for line in _line_data(step))
         profiles.append(Profile(f"{name} {trace.label}", "原始帧号（后一帧）", name,
-                                (_curve(delta, delta.get_label()),), yunit="nm"))
+                                delta, yunit="nm"))
     return profiles
 
 

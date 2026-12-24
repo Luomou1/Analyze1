@@ -7,7 +7,7 @@ import numpy as np
 from matplotlib.ticker import MaxNLocator
 
 from app.plotting.bridge_panels import (
-    ALIGNMENT, ENVELOPE, ORDER, PANEL_LABELS, UPDATES, panel_profiles,
+    ALIGNMENT, ENVELOPE, ORDER, PANEL_LABELS, UPDATES, panel_profiles, predicted_steps,
 )
 
 from app.plotting.bridge_profiles import (
@@ -93,7 +93,7 @@ def _plot_profile(ax, panel, *, legend=True):
     for i, c in enumerate(panel.curves):
         color = "#616970" if c.name in ("K0", "收敛阈值", "观测灰度") else colors[i % 4]
         style = "--" if c.name in ("初始幅值", "初始公共波形", "包络上界", "包络下界",
-                                   "K0", "首尾预测", "收敛阈值") or c.name.startswith("总目标") else "-"
+                                   "K0", "首尾预测", "预测步长", "收敛阈值") or c.name.startswith("总目标") else "-"
         points = c.name in ("离散谱点", "观测灰度")
         marker = "o" if points or panel.xlabel == "已接受更新次数" else None
         if c.name == "离散谱点":
@@ -164,6 +164,13 @@ def plot_trajectories(figure, traces):
         step_ax.axhline(0, color=_MUTED, lw=.8)
         step_name = "相对仿真真值" if has_truth else "相对名义步长"
         step_ax.plot(frames[1:], step_delta, ".-", ms=3.1, lw=1.0, color=_COLORS[2], label=step_name)
+        if not has_truth:
+            model_delta = np.diff(trace.modeled_nm) - np.diff(trace.nominal_nm)
+            for c in predicted_steps(frames[1:], step_delta, model_delta):
+                step_ax.plot(c.x, c.y, "--", color=_COLORS[1], label=c.name)
+        for line in step_ax.lines:
+            if not line.get_label().startswith("_"):
+                handles[line.get_label()] = line
         pos_ax.set_ylabel("Position deviation (nm)")
         step_ax.set_ylabel("Step error (nm)" if has_truth else "Step deviation (nm)")
         for ax in (pos_ax, step_ax):
@@ -192,7 +199,7 @@ def plot_trajectories(figure, traces):
     axes[-1][1].set_xlabel("End frame number")
     from .origin_project import _legend_name
     figure.legend(handles=list(handles.values()), labels=[_legend_name(name) for name in handles],
-                  loc="outside lower center", ncols=len(handles), frameon=False, fontsize=9)
+                  loc="outside lower center", ncols=min(4, len(handles)), frameon=False, fontsize=9)
     _style(axes)
 
 
@@ -276,7 +283,7 @@ def _draw_panels(figure, kind, result):
         for j, curve in enumerate(panel.curves):
             model = curve.name == "公共波形"
             color = "#14232F" if model else colors[j % len(colors)]
-            style = "--" if model or curve.name == "数量门限" else "-"
+            style = "--" if model or curve.name in ("数量门限", "预测步长") else "-"
             ax.plot(curve.x, curve.y, color=color, ls=style, lw=2., label=_legend_name(curve.name),
                     marker="o" if kind == UPDATES or len(curve.x) == 1 else None, ms=3)
         if panel.log_y:
@@ -292,7 +299,7 @@ def _draw_panels(figure, kind, result):
             ax.set_title(panel.name, loc="left", fontsize=10, pad=5)
             if i == 1:
                 ax.tick_params(labelbottom=False)
-        if kind != ALIGNMENT and len(panel.curves) > 1 and (i == 0 or kind == ENVELOPE):
+        if kind != ALIGNMENT and len(panel.curves) > 1 and (i == 0 or kind in (ENVELOPE, ORDER)):
             _legend(ax, len(panel.curves))
         ax.margins(x=.015, y=.1)
     if kind == ALIGNMENT:

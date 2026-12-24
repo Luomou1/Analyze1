@@ -2,7 +2,7 @@
 
 用于白光扫描干涉数据重建、平面分析和台阶分析的 Windows 桌面程序。界面基于 PySide6，数值计算使用 NumPy/SciPy/FINUFFT，二维和三维显示使用 Matplotlib 与 PyVista。运行时不需要安装 MetroPro，也不调用原厂 EXE/DLL 计算。
 
-当前版本 **v0.1.9**。已安装旧版的用户可通过“检查更新”获取安装包。V8.3.1 BridgeV2 的重心版增加首尾延拓、公共波形、残差频谱和参考块留出对照。GFDA 的抗振改善仍待实测验收，项目未取得计量精度认证。
+当前版本 **v0.1.10**。点击“检查更新”可从 GitHub 获取正式版。新版下载器支持断点续传和 SHA-256 校验。重心版的步长图用实线显示有效估计，用虚线显示预测。GFDA 的抗振改善仍待实测验收，项目未取得计量精度认证。
 
 ## 下载与安装
 
@@ -10,7 +10,7 @@
 
 在“算法与运行”中选择 **V8.3.1 BridgeV2 重心**，程序用 NumPy 和 SciPy 原生重建。公共 K0 填 `0` 时自动计算，填正数时使用手动值，单位为 rad/μm。峰值版仍需本机 MATLAB。
 
-“重心版诊断”有十一项视图。扫描位置偏差只画有效帧，首尾预测在“首尾延拓与有效轨迹”中单独标注。联合拟合和全场求高仍然沿用原来的帧选择规则，延拓在重建结束后计算。运行日志列出有观测支持的帧号区间。
+“重心版诊断”有十一项视图。扫描位置偏差只画有效帧，首尾预测在“首尾延拓与有效轨迹”中单独标注。步长图和 Origin 导出按后一帧编号显示全部相邻间隔，预测不计入误差统计。联合拟合和全场求高仍然沿用原来的帧选择规则，延拓在重建结束后计算。运行日志列出有观测支持的帧号区间。
 
 “扫描路线对比”和“重心版诊断”都能选择保存位置，导出可编辑的 Origin 工程。导出需要本机安装 Origin，并在 Origin 用户文件夹中放置 `Y轴折线.otpu`。曲线宽度为 2 pt，只有图上的坐标轴和图例使用英文。未安装 Origin 时仍可重建和查看诊断图。
 
@@ -95,9 +95,9 @@ python -m pip install pyinstaller originpro
 pwsh -File scripts/build_windows_exe.ps1
 ```
 
-脚本生成 `dist/分析程序/`，执行 `--smoke-test-imports` 和 `--smoke-test-bridgev2-centroid` 检查，再生成 `dist/installer/分析程序-0.1.9-setup.exe`。用户只需运行这一个安装包。免安装运行时请保留 `分析程序.exe` 和同级的 `_internal` 文件夹。
+脚本生成 `dist/分析程序/`，执行 `--smoke-test-imports` 和 `--smoke-test-bridgev2-centroid` 检查，再生成 `dist/installer/分析程序-0.1.10-setup.exe`。用户只需运行这一个安装包。免安装运行时请保留 `分析程序.exe` 和同级的 `_internal` 文件夹。
 
-上传时使用英文文件名 `AnalysisProgram-0.1.9-setup.exe`。新版本同步更新 `app/__init__.py` 和 `pyproject.toml`，完成测试、源码提交与标签后上传安装包，并核对远端大小和 SHA-256。
+上传时使用英文文件名 `AnalysisProgram-0.1.10-setup.exe`。新版本同步更新 `app/__init__.py` 和 `pyproject.toml`，完成测试、源码提交与标签后上传安装包，并核对远端大小和 SHA-256。
 
 ## 问题反馈与许可状态
 

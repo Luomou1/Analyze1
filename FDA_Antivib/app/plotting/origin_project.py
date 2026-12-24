@@ -27,7 +27,7 @@ _LEGEND = {
     "名义扫描路线": "Nominal", "估计扫描路线": "Estimated",
     "最终幅值": "Final", "初始幅值": "Initial", "离散谱点": "Samples", "K0": "K0",
     "公共复频谱相位": "Phase", "初始公共波形": "Initial", "最终公共波形": "Final",
-    "名义位置": "Nominal", "首尾预测": "Extrapolated", "有效估计": "Recovered",
+    "名义位置": "Nominal", "首尾预测": "Extrapolated", "有效估计": "Recovered", "预测步长": "Predicted",
     "残差幅值": "Amplitude", "全部参考块": "All references", "固定名义步长": "Nominal step",
     "估计统一步长": "Fitted step", "逐帧估计位置": "Nonuniform scan",
     "观测灰度": "Measured", "拟合灰度": "Fitted", "包络上界": "Upper envelope", "包络下界": "Lower envelope",
@@ -153,7 +153,7 @@ def _plot(profile, sheet, op):
               "初始公共波形": "#205fb2", "最终公共波形": "#ba301f", "K0": "#747474"}
     for index in range(1, len(profile.curves) + 1):
         name = profile.curves[index-1].name
-        if name in ("K0", "初始幅值", "初始公共波形", "收敛阈值", "首尾预测", "包络上界", "包络下界"):
+        if name in ("K0", "初始幅值", "初始公共波形", "收敛阈值", "首尾预测", "预测步长", "包络上界", "包络下界"):
             plots[index-1].set_cmd("-d 1")
         if name == "最终公共波形":
             plots[index-1].set_cmd("-d 0")
@@ -187,7 +187,7 @@ def _plot(profile, sheet, op):
 
             left_count, right_count = covered(True), covered(False)
             left = left_count < right_count
-            if min(left_count, right_count) > 0 or profile.name in ("公共干涉波形", "首尾延拓相邻步长"):
+            if min(left_count, right_count) > 0 or profile.name in ("公共干涉波形", "全帧相邻步长"):
                 # 两侧都有数据时给图例留出空间，避免遮住波包顶点或步长峰值。
                 space = .55 if profile.name == "公共干涉波形" else .25
                 layer.set_ylim(y0, y1+space*(y1-y0), layer.ylim[2])

@@ -3,7 +3,7 @@
 import numpy as np
 from scipy.interpolate import PchipInterpolator
 
-from .bridge_panels import Curve, Profile
+from .bridge_panels import Curve, Profile, predicted_steps
 
 WAVEFORM = "bridgev2_waveform_residual"
 EXTENSION = "bridgev2_ends"
@@ -140,19 +140,16 @@ def extension_profiles(result):
     z = data["bridgev2_model_positions_um"]
     before, after = f <= a+1, f >= b+1
     tails = (before & (a > 0)) | (after & (b < len(valid)-1))
-    # 两端各多画一个锚点以展示交界增量，内部空档不延拓，预测帧绝不进入有效步长列。
+    # 位置仍只向首尾延拓。步长图同时展示原模型的暗区间隔，不重算两段之间的位移。
     position = (z-nominal)*1000
-    steps = np.diff(z)*1000
-    for title, label, x, measured, extended in (
-        ("首尾延拓位置偏差", "相对名义位置", f, np.where(valid, position, np.nan),
-         np.where(tails, position, np.nan)),
-        ("首尾延拓相邻步长", "相邻步长", f[1:], data["scan_step_used_um"]*1000,
-         np.where((f[1:] <= a+1) | (f[1:] > b+1), steps, np.nan))):
-        curves = [Curve("有效估计", x, measured)]
-        if np.any(np.isfinite(extended)):
-            curves.append(Curve("首尾预测", x, extended))
-        yield Profile(title, "原始帧号" if len(x) == len(f) else "原始帧号（后一帧）",
-                      label, tuple(curves), yunit="nm")
+    curves = [Curve("有效估计", f, np.where(valid, position, np.nan))]
+    if tails.any():
+        curves.append(Curve("首尾预测", f, np.where(tails, position, np.nan)))
+    yield Profile("首尾延拓位置偏差", "原始帧号", "相对名义位置", tuple(curves), yunit="nm")
+    steps = data["scan_step_used_um"]*1000
+    predicted = predicted_steps(f[1:], steps, np.diff(z)*1000)
+    yield Profile("全帧相邻步长", "原始帧号（后一帧）", "相邻步长",
+                  (Curve("有效估计", f[1:], steps), *predicted), yunit="nm")
 
 
 def validation_profiles(result):
