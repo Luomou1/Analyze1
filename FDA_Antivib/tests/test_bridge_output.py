@@ -47,6 +47,73 @@ def test_second_fit_compares_like_for_like(monkeypatch, loss, cost, converged, c
     assert result[3]["orderCheck"]["accepted"] is chosen
     np.testing.assert_array_equal(1000*first, result[3]["orderCheck"]["firstPositionNm"])
     assert result[3]["orderCheck"]["firstUpdates"].shape == (1, 3)
+    assert result[3]["orderCheck"]["otherFit"]["objective"][-1] == (24. if chosen else cost)
+    assert "orderCheck" not in result[3]["orderCheck"]["otherFit"]
+
+
+def test_extension_uses_initial_intervals_and_keeps_the_internal_gap():
+    from app.reconstruction.bridge_centroid import extend_ends
+    initial = np.array([0., 48, 100, 151, 200, 250, 302, 350, 397, 450])
+    z = np.array([0., 48, 110, 161, 209, 258, 314, 368, 397, 450])
+    valid = np.array([0, 0, 1, 1, 1, 1, 1, 1, 0, 0], dtype=bool)
+    np.testing.assert_equal([10, 58, 110, 161, 209, 258, 314, 368, 415, 468],
+                            extend_ends(initial, z, valid))
+    valid[4] = False
+    assert extend_ends(initial, z, valid)[4] == 209
+    np.testing.assert_equal([0, 48, 110, 161, 209, 258, 314, 368, 397, 450], z)
+    np.testing.assert_equal(z, extend_ends(initial, z, np.ones_like(valid)))
+
+
+def test_residual_spectrum_uses_original_frame_spacing_without_padding_gaps():
+    from app.plotting.bridge_profiles import residual_spectrum
+    residual = 3.5*np.cos(2*np.pi*np.arange(120)/6) + 17
+    freq, amp = residual_spectrum(residual)
+    assert freq[amp.argmax()] == pytest.approx(1/6)
+    assert amp.max() == pytest.approx(3.5)
+    residual[30:60] = np.nan
+    freq, amp = residual_spectrum(residual)
+    assert len(freq) == 31
+    assert amp.max() == pytest.approx(3.5)
+
+
+def test_three_validation_fits_use_disjoint_reference_areas():
+    from app.reconstruction.bridge_centroid.validation import reference_split
+    coords = (np.indices((24, 24)).reshape(2, -1).T * 12)
+    train, held = reference_split(coords)
+    assert len(held) > 50 and len(train) > len(held)
+    dist = abs(coords[train, None, :] - coords[held]).max(axis=2)
+    assert np.min(dist) > 4
+    a, b = reference_split(coords)
+    np.testing.assert_array_equal(a, train)
+    np.testing.assert_array_equal(b, held)
+
+
+def test_held_out_signals_do_not_set_shared_step_or_spectrum():
+    from app.reconstruction.bridge_centroid.validation import compare_references, reference_split
+    from app.reconstruction.bridge_centroid.model import References
+    from threadpoolctl import threadpool_limits
+
+    coords = np.indices((8, 8)).reshape(2, -1).T * 12
+    _, held = reference_split(coords)
+    t = np.arange(101)
+    u = t[None, :]*.05 - np.linspace(1.8, 3.2, len(coords))[:, None]
+    raw = 2050 + 900*np.exp(-.5*(u/.43)**2)*np.cos(4*np.pi*u/.57)
+    raw += np.random.default_rng(5).normal(0, 6, raw.shape)
+    active = (t >= 12) & (t <= 88)
+    def evaluate(x):
+        ref = References(x, np.full(len(x), 36.), coords)
+        return compare_references(ref, active, .05, 2*np.pi/.57, False)
+    with threadpool_limits(2, user_api="blas"):
+        a = evaluate(raw)
+        altered = raw.copy()
+        altered[held] += 20*np.cos(t)
+        b = evaluate(altered)
+    assert a["rms"].shape == (3, len(held))
+    assert a["slopesNm"][0] == pytest.approx(50.)
+    np.testing.assert_equal(a["slopesNm"], b["slopesNm"])
+    np.testing.assert_equal(coords[held]+1, a["coordinates"])
+    assert np.all(np.median(b["rms"], axis=1) > np.median(a["rms"], axis=1))
+    assert active[a["frames"]-1].all()
 
 
 def test_effective_frame_log_describes_original_numbers():

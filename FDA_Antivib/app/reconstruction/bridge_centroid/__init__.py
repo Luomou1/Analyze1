@@ -88,6 +88,17 @@ def _alignment(ref, active, observed, z, heights, step, q, spectrum):
                 gridNm=1000 * grid, common=wave)
 
 
+def extend_ends(initial, fitted, observed):
+    """只平移首尾预测段。交界步长也取自初值，内部暗区和有效帧保持原样。"""
+    extended = fitted.copy()
+    ids = np.flatnonzero(observed)
+    if ids.size:
+        a, b = ids[0], ids[-1]
+        extended[:a] = fitted[a] + (initial[:a] - initial[a])
+        extended[b+1:] = fitted[b] + (initial[b+1:] - initial[b])
+    return extended
+
+
 def _run(cube, step, k0, limit, k0_source, valid_pixels, progress):
     n = cube.shape[-1]
     center = 2 * k0
@@ -111,6 +122,8 @@ def _run(cube, step, k0, limit, k0_source, valid_pixels, progress):
         active, basis, constraint = bridge.active_frames, bridge.basis, bridge.constraint
     initial = z.copy()
     q, spectrum, gauge = _spectrum_start(ref, step, center, wavelength, width, phase, bridge is not None)
+    initial_spectrum = spectrum.copy()
+    sampled = ref
     if bridge is None:
         all_h = whole_height(ref.raw, z, q, spectrum)
         selected = np.flatnonzero(np.isfinite(all_h))
@@ -177,10 +190,19 @@ def _run(cube, step, k0, limit, k0_source, valid_pixels, progress):
     if not np.isfinite(moment) or abs(moment - center) > 1e-7 * center:
         raise ValueError("联合拟合未能保持指定的重心 K0。请核对波数、步长与条纹频带。")
 
+    # 求高和观测判定已经结束。延拓仅供单独的诊断图和工作表使用。
+    display_z = extend_ends(initial, z, observed)
+    if progress:
+        progress(92)
+    from .validation import compare_references, reference_errors
+    errors = reference_errors(fit_refs.raw, z[active], height, q, spectrum)
+    validation = compare_references(sampled, observed, step, k0, bridge is not None)
     diagnostics = {
         "algorithm": "v8-3-1-bridgev2-centroid", "gaugePower": 2, "k0Source": k0_source,
         "commonK0RadPerUm": k0, "commonK0ValidPixels": valid_pixels, "saturatedPixels": int(saturated.sum()),
-        "modelOriginNm": 1000 * z[anchor], "modelPositionNm": model_nm, "initialModelPositionNm": 1000 * initial,
+        "modelOriginNm": 1000 * z[anchor], "modelPositionNm": 1000 * (display_z - z[anchor]),
+        "initialModelPositionNm": 1000 * initial, "initialSpectrum": initial_spectrum,
+        "referenceErrors": errors, "validation": validation,
         "stepNm": steps_nm, "observed": observed, "stepObserved": edges,
         "positionStdNm": 1000 * sd, "stepStdNm": 1000 * step_sd,
         "envelope": envelope,

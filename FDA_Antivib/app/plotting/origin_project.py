@@ -15,7 +15,9 @@ _AXES = {
     **EXTRA_AXES,
     "原始帧号": "Frame number", "原始帧号（后一帧）": "End frame number",
     "累计位置": "Scan position", "单程轴向角波数": "Axial wavenumber",
-    "公共复谱幅值": "Normalized magnitude", "展开相位": "Unwrapped phase",
+    "公共复谱幅值": "Normalized magnitude", "公共复频谱相位": "Spectral phase",
+    "帧频率": "Frequency", "残差幅值": "Residual amplitude",
+    "参考块百分位": "Reference percentile", "灰度残差均方根": "Residual RMS",
     "灰度": "Intensity", "灰度残差": "Residual", "相对名义位置": "Position deviation",
     "步长误差": "Step error", "步长偏差": "Step deviation", "已接受更新次数": "Accepted iterations",
     "每个灰度样本的目标值": "Cost per sample", "诊断量与阈值之比": "Criterion / threshold",
@@ -23,10 +25,14 @@ _AXES = {
 _LEGEND = {
     **EXTRA_LEGEND,
     "名义扫描路线": "Nominal", "估计扫描路线": "Estimated",
-    "公共复谱幅值": "Magnitude", "展开相位": "Phase", "K0": "K0",
+    "最终幅值": "Final", "初始幅值": "Initial", "离散谱点": "Samples", "K0": "K0",
+    "公共复频谱相位": "Phase", "初始公共波形": "Initial", "最终公共波形": "Final",
+    "名义位置": "Nominal", "首尾预测": "Extrapolated", "有效估计": "Recovered",
+    "残差幅值": "Amplitude", "全部参考块": "All references", "固定名义步长": "Nominal step",
+    "估计统一步长": "Fitted step", "逐帧估计位置": "Nonuniform scan",
     "观测灰度": "Measured", "拟合灰度": "Fitted", "包络上界": "Upper envelope", "包络下界": "Lower envelope",
     "观测灰度减拟合灰度": "Residual", "仿真真值": "Ground truth", "恢复位置": "Recovered",
-    "无支持帧的模型预测": "Predicted", "相对仿真真值": "Step error", "相对名义步长": "Step deviation",
+    "相对仿真真值": "Step error", "相对名义步长": "Step deviation",
     "灰度加权残差平方均值": "Weighted MSE", "总目标": "Total cost", "目标相对下降": "Relative cost drop",
     "最大归一化更新": "Scaled step", "缩放梯度": "Scaled gradient", "收敛阈值": "Threshold",
 }
@@ -108,14 +114,25 @@ def _plot(profile, sheet, op):
     # 原生“选列后绘图”加载整组样式。逐条 add_plot 会丢失模板的颜色递增规则。
     # 命令中只使用程序内的模板名和列数，不拼入样品名或输入路径。
     sheet.activate()
-    op.lt_exec(f"worksheet -s 1 0 {col} 0; worksheet -p 200 {_LINE_TEMPLATE};")
+    # 离散点单独挂接到同一图层，保留真实的波数坐标，不让它们再连成一条折线。
+    scatter = profile.curves[-1].name == "离散谱点"
+    last = col-2 if scatter else col
+    op.lt_exec(f"worksheet -s 1 0 {last} 0; worksheet -p 200 {_LINE_TEMPLATE};")
     graph = op.find_graph()
+    if scatter and graph is not None and len(graph) == 1:
+        points = graph[0].add_plot(sheet, coly=col-1, colx=col-2, type="s")
+        points.symbol_size = 5
     if graph is None or len(graph) != 1 or len(graph[0].plot_list()) != len(profile.curves):
         raise RuntimeError(f"Origin 未能用 {_LINE_TEMPLATE} 模板正确绘制{profile.name}。")
     layer = graph[0]
     layer.activate()
     if profile.x_range:
         layer.set_xlim(*profile.x_range, _tick_step(*profile.x_range))
+    if scatter:
+        top = profile.curves[2].y[-1]
+        layer.set_ylim(0., 1.08*top, MaxNLocator(nbins=6).tick_values(0., top)[1])
+    if profile.xlabel == "参考块百分位":
+        layer.set_xlim(0, 100, 20)
     if profile.log_y:
         # Origin 切换到对数轴时会重置副刻度，保留用户模板中的设置。
         minor_ticks = layer.get_int("y.minorticks")
@@ -125,12 +142,27 @@ def _plot(profile, sheet, op):
         layer.axis("y").scale = "log10"
         layer.set_ylim(10.**lower, 10.**upper, max(1., np.ceil((upper-lower)/7)))
         layer.set_int("y.minorticks", minor_ticks)
-    # Origin 套用模板后的数据线只有 0.5 pt，整组逐条加粗，不改变坐标轴或分组配色。
+    # 图中实测灰度用散点，避免与拟合线互相遮挡。只解除该图的曲线联动。
+    if profile.curves[0].name == "观测灰度":
+        layer.group(False)
+        # 解除分组会重建图层的绘图对象，必须重新取句柄后再设散点样式。
+        layer.plot_list()[0].set_cmd("-k 1", "-l 0")
+        layer.plot_list()[0].symbol_size = 4.0
+    plots = layer.plot_list()
+    colors = {"最终幅值": "#ba301f", "初始幅值": "#205fb2", "离散谱点": "#ba301f",
+              "初始公共波形": "#205fb2", "最终公共波形": "#ba301f", "K0": "#747474"}
     for index in range(1, len(profile.curves) + 1):
+        name = profile.curves[index-1].name
+        if name in ("K0", "初始幅值", "初始公共波形", "收敛阈值", "首尾预测", "包络上界", "包络下界"):
+            plots[index-1].set_cmd("-d 1")
+        if name == "最终公共波形":
+            plots[index-1].set_cmd("-d 0")
+        if name in colors:
+            plots[index-1].color = colors[name]
         layer.set_float(f"plot{index}.line.width", _CURVE_WIDTH_PT)
     # 只替换文字。沿用模板的标题对象、字体、轴线和刻度；避免四位数刻度与标题相交。
     for tag, text, unit in (("XB", profile.xlabel, profile.xunit), ("YL", profile.ylabel, profile.yunit)):
-        axis_unit = "counts" if unit == "计数" else unit
+        axis_unit = {"计数": "counts", "周/帧": "cycles/frame"}.get(unit, unit)
         layer.label(tag).text = f"{_AXES[text]} ({axis_unit})" if axis_unit else _AXES[text]
     layer.lt_exec("page.ytitle=16; page.xtitle=12;")
     legend = layer.label("Legend")
@@ -153,7 +185,12 @@ def _plot(profile, sheet, op):
                 return sum(np.count_nonzero((c.y >= y1 - height) &
                            ((c.x <= x0 + width) if left else (c.x >= x1 - width))) for c in profile.curves)
 
-            left = covered(True) < covered(False)
+            left_count, right_count = covered(True), covered(False)
+            left = left_count < right_count
+            if min(left_count, right_count) > 0 or profile.name in ("公共干涉波形", "首尾延拓相邻步长"):
+                # 两侧都有数据时给图例留出空间，避免遮住波包顶点或步长峰值。
+                space = .55 if profile.name == "公共干涉波形" else .25
+                layer.set_ylim(y0, y1+space*(y1-y0), layer.ylim[2])
             anchor = ("layer.x.from+0.03*(layer.x.to-layer.x.from)+legend.dx/2" if left else
                       "layer.x.to-0.03*(layer.x.to-layer.x.from)-legend.dx/2")
             layer.lt_exec(f"legend.x={anchor}; legend.y=layer.y.to-0.03*(layer.y.to-layer.y.from)-legend.dy/2;")

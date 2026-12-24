@@ -42,6 +42,9 @@ def test_centroid_native_solver_and_diagnostics(monkeypatch, disconnected_scan):
     np.testing.assert_equal(np.isfinite(auto["scan_step_used_um"]), auto["bridgev2_step_support"])
     assert active.any() and ~active.all()
     assert np.isfinite(auto["bridgev2_model_positions_um"]).all()
+    np.testing.assert_array_equal(auto["bridgev2_support"], np.isfinite(auto["scan_positions_used_um"]))
+    assert auto["bridgev2_initial_spectrum"].shape == auto["bridgev2_complex_spectrum"].shape
+    assert np.linalg.norm(auto["bridgev2_initial_spectrum"]) == pytest.approx(1)
     power = abs(auto["bridgev2_complex_spectrum"])**2
     assert np.average(auto["bridgev2_k_axis"], weights=power) == pytest.approx(auto["k0_value"], rel=1e-7)
     fit = auto["bridgev2_fit"]
@@ -131,13 +134,19 @@ def test_centroid_diagnostics_reaches_main_window(qtbot, disconnected_scan, monk
     assert tab._status.text()
     from app.plotting.origin_data import collect_profiles
     profiles = collect_profiles(route.axes, result=window._result, options=tab.figure_options())
-    assert tab.figure_select.count() == 8
-    for index in range(3, 8):
+    assert tab.figure_select.count() == 11
+    for index in range(3, tab.figure_select.count()):
         tab.figure_select.setCurrentIndex(index)
         tab.canvas.draw()
         assert all(ax.has_data() for ax in tab.canvas.figure.axes)
         assert tab._status.text()
-    assert len(profiles) == 21
+    assert len(profiles) >= 24
+    assert profiles[2].name == "公共复频谱相位"
+    assert profiles[1].curves[2].y.min() == 0
+    assert profiles[1].curves[0].x.size > result["bridgev2_k_axis"].size
+    assert len(profiles[5].curves) == 1
+    assert profiles[8].log_y
+    assert [p.name.split(" ")[0] for p in profiles[21:24]] == ["公共干涉波形", "残差频谱", "首尾延拓位置偏差"]
     assert profiles[9].heatmap is not None
     np.testing.assert_equal(result["bridgev2_envelope"]["matrix"], profiles[9].heatmap["matrix"])
     np.testing.assert_equal(result["bridgev2_envelope"]["count"], profiles[10].curves[0].y)
@@ -151,17 +160,23 @@ def test_centroid_diagnostics_reaches_main_window(qtbot, disconnected_scan, monk
     assert [c.name for c in profiles[0].curves] == ["名义扫描路线", "估计扫描路线"]
     assert profiles[3].ylabel == "灰度" and profiles[3].yunit == "计数"
     assert route.origin_button.isEnabled() and tab.origin_button.isEnabled()
-    np.testing.assert_allclose(np.abs(result['bridgev2_complex_spectrum']), profiles[1].curves[0].y)
+    np.testing.assert_allclose(np.abs(result['bridgev2_complex_spectrum']), profiles[1].curves[-1].y)
+    np.testing.assert_allclose(profiles[1].curves[-1].y, profiles[1].curves[0].y[::8])
     np.testing.assert_allclose(result['bridgev2_waveforms']['intensity'][0], profiles[3].curves[0].y)
     fit = result['bridgev2_fit']
     np.testing.assert_allclose(fit['dataLoss']/fit['referenceSamples'], profiles[7].curves[0].y)
     np.testing.assert_array_equal(np.arange(1, fit['iterations']), profiles[8].curves[0].x)
     for idx in range(3):
         np.testing.assert_array_equal(fit["parameterUpdates"][:, idx], profiles[18+idx].curves[-1].y)
-    monkeypatch.setattr("app.gui.main_window.QFileDialog.getSaveFileName", lambda *a: ("", ""))
+    dialogs = []
+    def cancel(*args):
+        dialogs.append(args[2])
+        return "", ""
+    monkeypatch.setattr("app.gui.main_window.QFileDialog.getSaveFileName", cancel)
     route.origin_button.click()
     tab.origin_button.click()
     assert not window._origin_exporting
+    assert len(dialogs) == 2 and all("K0" in name and name.endswith(".opju") for name in dialogs)
 
 
 def test_route_shows_only_estimated_span_and_preserves_jump(qtbot):

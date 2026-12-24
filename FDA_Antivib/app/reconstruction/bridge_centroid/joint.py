@@ -179,6 +179,7 @@ def joint_fit(ref, z, height, q, spectrum, gauge, dynamic, osc, frames, basis=No
                     and alt["objective"][-1] < fit["objective"][-1])
     best = retry if accepted else first
     best[3]["orderCheck"] = dict(accepted=accepted, fromFrames=frames[edges] + 1,
+                                 otherFit=fit if accepted else alt,
                                  firstPositionNm=1000 * pos, firstUpdates=fit["parameterUpdates"],
                                  retryUpdates=alt["parameterUpdates"],
                                  firstLoss=fit["dataLoss"][-1], secondLoss=alt["dataLoss"][-1],
@@ -187,7 +188,7 @@ def joint_fit(ref, z, height, q, spectrum, gauge, dynamic, osc, frames, basis=No
 
 
 def _fit_once(ref, z, height, q, spectrum, gauge, dynamic, osc, frames, basis, constraint,
-              fixed_motion=None):
+              fixed_motion=None, *, fixed_positions=False):
     n = len(z)
     raw = center_rows(ref.raw)
     weights = 1 / ref.noise
@@ -246,7 +247,11 @@ def _fit_once(ref, z, height, q, spectrum, gauge, dynamic, osc, frames, basis, c
             break
         if iteration == max_updates:
             break
-        v, f = _motion_modes(symmetric(information + precision), basis, frames, dynamic, fringe, n)
+        # 仅留出对照的固定名义位置模型没有运动自由度。正式重建沿用原求解路径。
+        if fixed_positions:
+            v, f = np.empty((n, 0)), np.empty(0)
+        else:
+            v, f = _motion_modes(symmetric(information + precision), basis, frames, dynamic, fringe, n)
         if v is None:
             status = "insufficient information"
             break
@@ -256,9 +261,12 @@ def _fit_once(ref, z, height, q, spectrum, gauge, dynamic, osc, frames, basis, c
         accepted = False
         for _ in range(8):
             lm_s = (v_spec / (f_spec + trust * np.max(eig, initial=0))) @ v_spec.T
-            lm_h = v.T @ (g_normal - c @ lm_s @ c.T + precision) @ v
-            delta_z = v @ linalg.solve(lm_h + trust * f.max() * np.eye(len(lm_h)),
-                                       v.T @ (g_score - c @ lm_s @ gs - drift), check_finite=False)
+            if fixed_positions:
+                delta_z = np.zeros_like(z)
+            else:
+                lm_h = v.T @ (g_normal - c @ lm_s @ c.T + precision) @ v
+                delta_z = v @ linalg.solve(lm_h + trust * f.max() * np.eye(len(lm_h)),
+                                           v.T @ (g_score - c @ lm_s @ gs - drift), check_finite=False)
             delta_s = ns @ (lm_s @ (gs - c.T @ delta_z))
             ds = delta_s[:len(q)] + 1j * delta_s[len(q):]
             change = ((delay * ds) @ sample.T).real * (amp * weights)

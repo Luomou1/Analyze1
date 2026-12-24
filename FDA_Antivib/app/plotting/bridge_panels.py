@@ -39,7 +39,8 @@ def panel_status(result, kind):
         return f"{len(e['matrix'])} 个参考块按包络峰帧排序，每行按自身峰值归一化。计数使用原始灰度门限。"
     if kind == ALIGNMENT:
         src = data["bridgev2_alignment"]["coordinates"]
-        return "  ·  ".join(f"参考块 {i}（行 {r}，列 {c}）" for i, (r, c) in enumerate(src, 1))
+        return "共用最终拟合参数，仅改变横坐标 · " + "  ·  ".join(
+            f"参考块 {i}（行 {r}，列 {c}）" for i, (r, c) in enumerate(src, 1))
     if kind == UNCERTAINTY:
         return "位置标准差以各连续条纹段的信息最强帧为基准。数值表示当前解附近的不确定度，缺测处断开。"
     check = data["bridgev2_fit"].get("orderCheck")
@@ -88,7 +89,7 @@ def _alignment_profiles(data, frames):
         lo, hi = np.nanmin(axes, axis=1).max(), np.nanmax(axes, axis=1).min()
         if lo < 0 < hi:
             limits = (float(lo), float(hi))
-    for key, title in (("nominalNm", "名义位置对齐"), ("estimatedNm", "估计位置对齐")):
+    for key, title in (("nominalNm", "名义位置对齐（固定拟合参数）"), ("estimatedNm", "估计位置对齐（固定拟合参数）")):
         # 只改变横坐标。两幅图共用同一组参考高度、背景、增益和复谱合成波形。
         curves = tuple(Curve(name, axis, np.where(np.isfinite(axis), signal, np.nan))
                        for name, axis, signal in zip(names, a[key], a["normalized"], strict=True))

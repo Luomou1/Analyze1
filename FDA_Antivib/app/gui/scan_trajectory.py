@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QPushButton, QVB
 from app.core.scan_trajectory import ScanTrajectory, ScanTrajectoryError, export_scan_trajectory
 from app.gui.mpl_canvas import TabFigureCanvas
 from app.gui.mpl_font import configure_matplotlib_fonts
-from app.reconstruction.bridge_config import BRIDGE_MODES
+from app.reconstruction.bridge_config import BRIDGE_MODES, CENTROID
 
 
 class ScanTrajectoryTab(QWidget):
@@ -80,11 +80,16 @@ class ScanTrajectoryTab(QWidget):
         # 两条线共用原始帧号和相同区间，避免跨越无观测步长连线。
         frame_ids = np.arange(1, trajectory.nominal_nm.size+1)
         frames = frame_ids[selected]
+        centroid = method == CENTROID
+        titles = ('Nominal', 'Estimated') if centroid else ('名义扫描路线', '估计扫描路线')
         for i, segment in enumerate(segments):
             self.axes.plot(frame_ids[segment], trajectory.nominal_nm[segment], color='#0000ff',
-                           linestyle='--', label='名义扫描路线' if i == 0 else None)
+                           linestyle='--', label=titles[0] if i == 0 else None)
             self.axes.plot(frame_ids[segment], trajectory.estimated_nm[segment], color='#ff0000',
-                           linestyle='-', label='估计扫描路线' if i == 0 else None)
+                           linestyle='-', label=titles[1] if i == 0 else None)
+        if centroid:
+            for line in self.axes.lines:
+                line.set_linewidth(2.)
         self.axes.set_title('名义与估计扫描路线')
         self.axes.set_xlabel('Frame')
         self.axes.set_ylabel('Position(nm)')

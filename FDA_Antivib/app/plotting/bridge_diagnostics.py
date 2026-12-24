@@ -5,8 +5,14 @@ from textwrap import wrap
 
 import numpy as np
 from matplotlib.ticker import MaxNLocator
+
 from app.plotting.bridge_panels import (
     ALIGNMENT, ENVELOPE, ORDER, PANEL_LABELS, UPDATES, panel_profiles,
+)
+
+from app.plotting.bridge_profiles import (
+    ADDITIONAL, WAVEFORM, EXTENSION, VALIDATION, convergence_profiles, extension_profiles,
+    fit_runs, spectrum_profiles, validation_profiles, waveform_profiles,
 )
 
 SPECTRUM = "bridgev2_spectrum_waveform"
@@ -17,6 +23,7 @@ FIGURE_LABELS = {
     TRAJECTORY: "不同振动条件下的扫描轨迹恢复",
     CONVERGENCE: "联合优化收敛过程",
     **PANEL_LABELS,
+    **ADDITIONAL,
 }
 _COLORS = ("#17679B", "#AE4924", "#007F67")
 _MUTED = "#606D76"
@@ -79,60 +86,41 @@ class Trajectory:
         return replace(self, truth_nm=truth - truth[0], effective=effective)
 
 
+def _plot_profile(ax, panel, *, legend=True):
+    from .origin_project import _legend_name
+
+    colors = (*_COLORS, "#785695")
+    for i, c in enumerate(panel.curves):
+        color = "#616970" if c.name in ("K0", "收敛阈值", "观测灰度") else colors[i % 4]
+        style = "--" if c.name in ("初始幅值", "初始公共波形", "包络上界", "包络下界",
+                                   "K0", "首尾预测", "收敛阈值") or c.name.startswith("总目标") else "-"
+        points = c.name in ("离散谱点", "观测灰度")
+        marker = "o" if points or panel.xlabel == "已接受更新次数" else None
+        if c.name == "离散谱点":
+            color = colors[0]
+        ax.plot(c.x, c.y, label=_legend_name(c.name), color=color, linewidth=2.,
+                ls="none" if points else style, marker=marker, ms=3.5, zorder=4 if points else 2)
+    if panel.log_y:
+        ax.set_yscale("log")
+    if panel.xlabel.startswith(("原始帧号", "已接受更新次数")):
+        ax.xaxis.set_major_locator(MaxNLocator(nbins=7, integer=True))
+    ax.set_xlabel(_panel_caption(panel.xlabel, panel.xunit), fontsize=9)
+    ax.set_ylabel(_panel_caption(panel.ylabel, panel.yunit), fontsize=9)
+    ax.margins(x=.015, y=.08)
+    if panel.name == "公共复谱幅值":
+        ax.set_ylim(bottom=0)
+    if panel.x_range:
+        ax.set_xlim(*panel.x_range)
+    if legend and len(panel.curves) > 1:
+        _legend(ax, min(2, len(panel.curves)) if len(panel.curves) > 3 else len(panel.curves))
+
+
 def plot_spectrum_waveform(figure, result, reference=0):
-    extra = result.extras
-    k = extra["bridgev2_k_axis"]
-    spectral_values = extra["bridgev2_complex_spectrum"]
-    amplitude = np.abs(spectral_values)
-    phase = np.full(amplitude.shape, np.nan)
-    # 接近零幅值的相位没有判读价值，每段有效谱独立展开。
-    strong = amplitude >= .01 * amplitude.max()
-    blocks = np.flatnonzero(np.diff(np.r_[False, strong, False])).reshape(-1, 2)
-    for lo, hi in blocks:
-        phase[lo:hi] = np.unwrap(np.angle(spectral_values[lo:hi]))
-    waveforms = extra["bridgev2_waveforms"]
-    row, column = waveforms["coordinates"][reference] + 1
-    raw = waveforms["intensity"][reference]
-    predicted = waveforms["estimate"][reference]
-    used = waveforms["frames_used"]
-    frame = np.arange(1, len(raw)+1)
-    (amp_ax, phase_ax), (wave_ax, res_ax) = _axes(figure, 2, 2)
-    amp_ax.plot(k, amplitude, color=_COLORS[0], lw=1.65)
-    phase_ax.plot(k, phase, color=_COLORS[1], lw=1.5, label="幅值 ≥ 峰值的 1%")
-    for ax in (amp_ax, phase_ax):
-        ax.axvline(result.k0_value, color=_MUTED, linestyle="--", lw=1, label=f"$K_0$ = {result.k0_value:.5f}")
-        ax.set_xlabel("单程轴向角波数 k（rad/μm）")
-        ax.set_xlim(k.min(), k.max())
-    _legend(amp_ax)
-    phase_ax.legend(handles=phase_ax.lines[:1], loc="lower left", bbox_to_anchor=(0, 1.015),
-                    borderaxespad=0, fontsize=9, frameon=False)
-    amp_ax.set_ylabel("公共复谱幅值 |S|（归一化）")
-    phase_ax.set_ylabel("展开相位（rad）")
-    active = np.zeros(len(frame), dtype=bool)
-    active[used] = True
-    wave_ax.plot(frame, raw, ".", ms=3.5, color=_MUTED, label=f"观测 R{row} C{column}", zorder=3)
-    wave_ax.plot(frame, np.where(active, predicted, np.nan), color=_COLORS[0], lw=1.25, label="拟合")
-    if "envelope" in waveforms:
-        envelope = waveforms["envelope"][reference]
-        dc = waveforms["background"][reference]
-        for sign in (1, -1):
-            boundary = np.where(active, dc + sign * envelope, np.nan)
-            wave_ax.plot(frame, boundary, "--", color=_COLORS[2], lw=.95,
-                         label="包络" if sign == 1 else "_nolegend_")
-    wave_ax.set_ylabel("灰度（计数）")
-    _legend(wave_ax, 3)
-    residual = np.full(len(raw), np.nan)
-    residual[used] = raw[used] - predicted[used]
-    res_ax.axhline(0, color=_MUTED, lw=.8)
-    rms = np.sqrt(np.mean(residual[used]**2))
-    res_ax.plot(frame, residual, ".-", ms=2.8, lw=.85, color=_COLORS[1],
-                label=f"拟合帧残差 RMS {rms:.3g} 计数")
-    _legend(res_ax)
-    res_ax.set_ylabel("观测 − 拟合（计数）")
-    for ax in (wave_ax, res_ax):
-        ax.set_xlabel("原始帧号")
-        ax.set_xlim(1, len(raw))
-    _style((amp_ax, phase_ax, wave_ax, res_ax))
+    axes = _axes(figure, 2, 2)
+    for ax, panel in zip(axes.flat, spectrum_profiles(result, reference), strict=True):
+        _plot_profile(ax, panel)
+    axes[1, 1].axhline(0, color=_MUTED, lw=.8, ls="--")
+    _style(axes)
 
 
 def plot_trajectories(figure, traces):
@@ -155,7 +143,6 @@ def plot_trajectories(figure, traces):
         has_truth = trace.truth_nm is not None
         reference = trace.truth_nm if has_truth else trace.nominal_nm
         deviation = trace.observed_nm - trace.nominal_nm
-        model = trace.modeled_nm - trace.nominal_nm
         baseline = reference - trace.nominal_nm
 
         # 统一扣除名义斜坡使纳米级振动可读。只在共同有效区消去一个零点差，
@@ -170,9 +157,6 @@ def plot_trajectories(figure, traces):
             pos_ax.plot(frames, truth, "--", lw=1.25, color=_COLORS[1], label="仿真真值")
         else:
             pos_ax.axhline(0, color=_MUTED, lw=.85, ls="--", label="名义位置")
-            if not support.all():
-                pos_ax.plot(frames, np.where(~support, model, np.nan), ":", color=_MUTED, lw=1.1,
-                            label="无支持帧的模型预测")
         pos_ax.plot(frames, recovered, ".-", ms=2.8, color=_COLORS[0], lw=1.1, label="恢复位置")
         for line in pos_ax.lines:
             handles[line.get_label()] = line
@@ -180,9 +164,12 @@ def plot_trajectories(figure, traces):
         step_ax.axhline(0, color=_MUTED, lw=.8)
         step_name = "相对仿真真值" if has_truth else "相对名义步长"
         step_ax.plot(frames[1:], step_delta, ".-", ms=3.1, lw=1.0, color=_COLORS[2], label=step_name)
-        pos_ax.set_ylabel("相对名义位置（nm）")
-        step_ax.set_ylabel("步长误差（nm）" if has_truth else "步长偏差（nm）")
-
+        pos_ax.set_ylabel("Position deviation (nm)")
+        step_ax.set_ylabel("Step error (nm)" if has_truth else "Step deviation (nm)")
+        for ax in (pos_ax, step_ax):
+            for line in ax.lines:
+                if not line.get_label().startswith("_"):
+                    line.set_linewidth(2.)
         name = "\n".join(wrap(trace.label, width=30 if multiple else 56, break_on_hyphens=False))
         pos_ax.set_title(name, fontsize=10, loc="left", pad=7, parse_math=False)
         if has_truth and support.any():
@@ -201,10 +188,11 @@ def plot_trajectories(figure, traces):
             ax.xaxis.set_major_locator(MaxNLocator(nbins=7, integer=True))
             ax.margins(x=.02, y=.12)
     if multiple:
-        axes[-1, 0].set_xlabel("原始帧号")
-    axes[-1][1].set_xlabel("原始帧号（步长标在后一帧）")
-    figure.legend(handles=list(handles.values()), loc="outside lower center",
-                  ncols=len(handles), frameon=False, fontsize=9)
+        axes[-1, 0].set_xlabel("Frame number")
+    axes[-1][1].set_xlabel("End frame number")
+    from .origin_project import _legend_name
+    figure.legend(handles=list(handles.values()), labels=[_legend_name(name) for name in handles],
+                  loc="outside lower center", ncols=len(handles), frameon=False, fontsize=9)
     _style(axes)
 
 
@@ -214,47 +202,45 @@ def convergence_state(fit):
 
 
 def plot_convergence(figure, result):
-    fit = result.extras["bridgev2_fit"]
-    n = len(fit["objective"])
-    iteration = np.arange(n)
-    objective_ax, criterion_ax = _axes(figure, 2, sharex=True)
-    count = fit["referenceSamples"]
-    objective_ax.plot(iteration, fit["dataLoss"] / count, "o-", ms=3.3, color=_COLORS[0],
-                      lw=1.5, label="灰度加权残差平方均值")
-    refreshed = np.flatnonzero(fit["regularizerReset"] & (iteration != 0))
-    for j, (lo, hi) in enumerate(zip(np.r_[0, refreshed], np.r_[refreshed, n], strict=True)):
-        selected = slice(lo, hi)
-        objective_ax.plot(iteration[selected], fit["objective"][selected] / count, "s--", ms=2.9,
-                          color=_COLORS[1], lw=1.25, label="含运动惩罚的总目标" if j == 0 else "_nolegend_")
-    objective_ax.set_ylabel("每个灰度样本的目标值")
-    thresholds = (("relativeDropHistory", fit["relativeDropLimit"], "目标相对下降"),
-                  ("maxScaledUpdateHistory", fit["scaledUpdateLimit"], "最大归一化更新"),
-                  ("scaledGradientHistory", fit["gradientLimitHistory"], "缩放梯度"))
-    for i, (key, limit, name) in enumerate(thresholds):
-        line = fit[key] / limit
-        # 检验量属于从 j 到 j+1 的更新。把判据标在更新完成的迭代号。
-        criterion_ax.plot(iteration[1:], line[:-1], marker=("o", "s", "^")[i],
-                          color=_COLORS[i], lw=1.15, ms=3.2, label=name)
-    criterion_ax.axhline(1, color=_MUTED, lw=.85, linestyle="--", label="收敛阈值")
-    criterion_ax.set_yscale("symlog", linthresh=.1)
-    criterion_ax.set_ylim(bottom=0)
-    criterion_ax.set_ylabel("诊断量 / 对应阈值")
-    criterion_ax.set_xlabel("已接受更新次数（0 为初始化）")
-    criterion_ax.xaxis.set_major_locator(MaxNLocator(nbins=9, integer=True))
-    for j, i in enumerate(refreshed):
-        objective_ax.axvline(i, color=_MUTED, linestyle=":", lw=1,
-                             label="运动惩罚更新" if j == 0 else "_nolegend_")
-        criterion_ax.axvline(i, color=_MUTED, linestyle=":", lw=1)
-    _legend(objective_ax, 3)
-    _legend(criterion_ax, 4)
-    figure.supxlabel(convergence_state(fit) + f"    三项判据须连续 {fit['consecutiveRequired']} 次满足",
-                     fontsize=9, color=_MUTED)
-    _style((objective_ax, criterion_ax))
+    runs = fit_runs(result)
+    figure.clear()
+    axes = figure.subplots(len(runs), 2, squeeze=False)
+    _style(axes)
+    for row, (title, fit) in enumerate(runs):
+        panels = list(convergence_profiles(title, fit))
+        for ax, panel in zip(axes[row], panels):
+            _plot_profile(ax, panel)
+            for i in np.flatnonzero(fit["regularizerReset"])[1:]:
+                ax.axvline(i, color=_MUTED, ls=":", lw=1)
+        if len(panels) < 2:
+            axes[row, 1].set_axis_off()
+            axes[row, 1].text(.5, .5, "本轮无已接受更新", transform=axes[row, 1].transAxes, ha="center")
+        axes[row, 0].set_title(f"{title} · {convergence_state(fit)}", loc="left", fontsize=10, pad=38)
+    figure.supxlabel("判据与阈值之比降至 1 以下，按连续两次判定收敛", fontsize=9)
+
+
+def _draw_extra(figure, kind, result, reference):
+    if kind == WAVEFORM:
+        panels = list(waveform_profiles(result, reference))
+    elif kind == EXTENSION:
+        panels = list(extension_profiles(result))
+    else:
+        panels = list(validation_profiles(result))
+    figure.clear()
+    if not panels:
+        figure.text(.5, .5, "没有可延拓的有效位置", ha="center")
+        return
+    axes = figure.subplots(len(panels), 1, squeeze=False)[:, 0]
+    _style(axes)
+    for ax, panel in zip(axes, panels):
+        _plot_profile(ax, panel)
+        if kind == VALIDATION:
+            ax.set_title(panel.name, loc="left", fontsize=10, pad=28 if len(panel.curves)>1 else 6)
 
 
 def _panel_caption(label, unit):
     from app.plotting.origin_project import _AXES
-    unit = "counts" if unit == "计数" else unit
+    unit = {"计数": "counts", "周/帧": "cycles/frame"}.get(unit, unit)
     return f"{_AXES[label]} ({unit})" if unit else _AXES[label]
 
 
@@ -325,6 +311,8 @@ def draw_bridge_figure(figure, kind, result, *, traces=None, reference=0):
         plot_trajectories(figure, selected)
     elif kind == CONVERGENCE:
         plot_convergence(figure, result)
+    elif kind in ADDITIONAL:
+        _draw_extra(figure, kind, result, reference)
     elif kind in PANEL_LABELS:
         _draw_panels(figure, kind, result)
     else:

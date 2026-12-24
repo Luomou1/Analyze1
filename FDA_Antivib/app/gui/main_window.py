@@ -2481,7 +2481,10 @@ class MainWindow(QMainWindow):
         params = self._analysis_params
         if params:
             name = f"{self._origin_sample_name(params)}_{name}"
-        filename, _ = QFileDialog.getSaveFileName(self, "导出 Origin 工程", f"{name}.opju", "Origin 工程 (*.opju)")
+        if centroid:
+            name += f"_K0为{self._result.k0_value:.7g}"
+        destination = getattr(self, "_last_origin_dir", Path.home()) / f"{name}.opju"
+        filename, _ = QFileDialog.getSaveFileName(self, "选择 Origin 工程保存位置", str(destination), "Origin 工程 (*.opju)")
         if not filename:
             return
         target = Path(filename)
@@ -2509,6 +2512,7 @@ class MainWindow(QMainWindow):
             self._append_log(f"Origin 工程导出失败，{job.error}")
             QMessageBox.warning(self, "Origin 工程导出失败", job.error)
         else:
+            self._last_origin_dir = job.path.parent
             self._append_log(f"已导出 Origin 工程 {job.path}，共 {len(job.profiles)} 幅可编辑图。")
 
     def _export_text(self) -> None:

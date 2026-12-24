@@ -69,13 +69,13 @@ def save_paper_figures(
         else:
             allowed = {'h_prime_2d', 'heightMap_prime_2d', 'h_prime_3d'}
             if analysis_result.extras.get('bridgev2_backend') == 'python':
-                from app.plotting.bridge_diagnostics import FIGURE_LABELS, TRAJECTORY, draw_bridge_figure
+                from app.plotting.bridge_diagnostics import CONVERGENCE, FIGURE_LABELS, TRAJECTORY, draw_bridge_figure
                 from app.plotting.bridge_panels import ALIGNMENT, UPDATES
                 options = bridge_options or {}
                 for key in FIGURE_LABELS:
                     if key in keys_to_export:
                         rows = len(options.get("traces", ())) if key == TRAJECTORY else 1
-                        if key in (ALIGNMENT, UPDATES):
+                        if key in (ALIGNMENT, UPDATES, CONVERGENCE):
                             rows = 3
                         figure = Figure(figsize=(9.4, max(5.8, 2.05 * rows + .9)), layout="constrained")
                         draw_bridge_figure(figure, key, analysis_result, **options)

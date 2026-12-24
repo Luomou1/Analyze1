@@ -14,8 +14,9 @@ from PySide6.QtWidgets import (
 from app.gui.mpl_canvas import TabFigureCanvas
 from app.gui.mpl_font import configure_matplotlib_fonts
 from app.plotting.bridge_panels import ALIGNMENT, PANEL_LABELS, UPDATES, panel_status
+from app.plotting.bridge_profiles import WAVEFORM, EXTENSION, VALIDATION, fit_runs
 from app.plotting.bridge_diagnostics import (
-    FIGURE_LABELS, SPECTRUM, TRAJECTORY, Trajectory, draw_bridge_figure,
+    CONVERGENCE, FIGURE_LABELS, SPECTRUM, TRAJECTORY, Trajectory, draw_bridge_figure,
 )
 
 
@@ -145,7 +146,7 @@ class BridgeDiagnosticsTab(QWidget):
     def _draw(self):
         kind = self.figure_select.currentData()
         is_trajectory = kind == TRAJECTORY
-        self.reference_select.setVisible(kind == SPECTRUM and self.reference_select.count() > 1)
+        self.reference_select.setVisible(kind in (SPECTRUM, WAVEFORM) and self.reference_select.count() > 1)
         for button in (self.truth_button, self.add_button, self.clear_button):
             button.setVisible(is_trajectory)
         self.reset_truth_button.setVisible(
@@ -161,27 +162,33 @@ class BridgeDiagnosticsTab(QWidget):
         traces = options["traces"]
         # 多工况按行展开，避免条件数增加时把每幅图压成一条线。
         rows = len(traces) if is_trajectory and len(traces) > 1 else 2
-        if kind in (ALIGNMENT, UPDATES):
+        extra = self._result.extras
+        if kind in (ALIGNMENT, UPDATES) or (kind == CONVERGENCE and len(fit_runs(self._result)) == 2):
             rows = 3
-        self.canvas.setMinimumSize(660, max(485, 205 * rows + 65))
+        self.canvas.setMinimumSize(850 if kind in (SPECTRUM, CONVERGENCE) else 660,
+                                   max(485, 205 * rows + 65))
         if kind in PANEL_LABELS:
             self._status.setText(panel_status(self._result, kind))
         elif is_trajectory:
             label = "仿真位置真值已加载" if self._current.truth_nm is not None else "当前参考为名义步进"
             self._status.setText(f"{self._current.label} · {label} · 图中 {len(traces)} 轮")
-        else:
-            extra = self._result.extras
-            if kind == SPECTRUM:
-                source = "全帧功率谱重心" if extra["k0_source"] == "automatic" else "手动输入"
-                self._status.setText(f"K₀ 取自{source} · 每个条纹包显示一个代表参考块")
+        elif kind == SPECTRUM:
+            source = "全帧功率谱重心" if extra["k0_source"] == "automatic" else "手动输入"
+            self._status.setText(f"K₀ 取自{source} · 圆点为原始频谱点，插值仅用于显示 · {self.reference_select.currentText()}")
+        elif kind == WAVEFORM:
+            self._status.setText(f"初始与最终复谱直接合成公共波形 · {self.reference_select.currentText()} 残差取最长连续拟合段")
+        elif kind == EXTENSION:
+            self._status.setText("从首末有效帧按初始化帧间隔向外延拓。预测段不参与求高、有效步长统计和真值评分。")
+        elif kind == VALIDATION:
+            val = extra["bridgev2_validation"]
+            if "rms" in val:
+                self._status.setText(f"固定 K₀ · {val['trainCount']} 个训练块 · {len(val['coordinates'])} 个共同有效留出块。"
+                                     "留出块仅拟合自身高度、背景和增益。")
             else:
-                fit = extra["bridgev2_fit"]
-                message = f"本轮使用 {len(fit['activeFrames'])} 帧联合拟合"
-                if fit.get("orderCheck", {}).get("accepted"):
-                    message += " · 显示条纹级次复核后采用的拟合过程"
-                if fit["regularizerReset"][1:].any():
-                    message += " · 运动惩罚更新后，停止判据重新计数"
-                self._status.setText(message)
+                self._status.setText(val["reason"])
+        else:
+            fit = extra["bridgev2_fit"]
+            self._status.setText(f"本轮使用 {len(fit['activeFrames'])} 帧联合拟合 · 各次拟合分别计数，运动权重更新处拆分总目标。")
         draw_bridge_figure(self._figure, kind, self._result, **options)
         self.toolbar.update()
         self.canvas.draw_idle()

@@ -124,6 +124,10 @@ def analyze_bridgev2(cube, step_um, start_um, maximum, common_k0, progress=None,
     if mode == CENTROID:
         payload.update(
             bridgev2_backend="python",
+            bridgev2_initial_spectrum=d["initialSpectrum"],
+            bridgev2_initial_positions_um=start_um + d["initialModelPositionNm"] / 1000,
+            bridgev2_reference_errors=d["referenceErrors"],
+            bridgev2_validation=d["validation"],
             bridgev2_complex_spectrum=np.asarray(d["spectrum"], dtype=complex),
             bridgev2_model_positions_um=start_um + (d["modelPositionNm"] + d["modelOriginNm"]) / 1000,
             bridgev2_waveforms=d["waveforms"],
