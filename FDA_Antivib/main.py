@@ -20,8 +20,8 @@ def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if "--smoke-test-bridgev2" in args or "--smoke-test-bridgev2-centroid" in args:
         from app.reconstruction.bridgev2 import smoke_test
-        from app.reconstruction.bridge_config import BRIDGE_MODES, CENTROID
-        modes = [CENTROID] if "--smoke-test-bridgev2-centroid" in args else BRIDGE_MODES
+        from app.reconstruction.bridge_config import BRIDGE_MODES, CENTROID, IMPROVED
+        modes = [CENTROID, IMPROVED] if "--smoke-test-bridgev2-centroid" in args else BRIDGE_MODES
         try:
             return 0 if all(smoke_test(mode) for mode in modes) else 1
         except (OSError, RuntimeError, ValueError) as error:
@@ -36,20 +36,11 @@ def main(argv: list[str] | None = None) -> int:
         from app.gui.plot_toolbar import PlotToolbar
         from app.gui.worker import AnalysisWorker
         from app.plotting.preview import SurfaceCanvas, ComparisonCanvas
-        from app.reconstruction.antivib_workflow import analyze_antivib
-        from app.reconstruction.antivib_runtime.source_spectrum import measured_spectrum
-        from spectra_f_v4.api import reconstruct as reconstruct_sfv4
-        from spectra_f_v4.direct_height import _peaks
-        import numpy as np
+        from app.reconstruction.bridge_centroid.intervals import fit_intervals
+        from app.reconstruction.metro_workflows import analyze_metro
 
         _ = (MainWindow, PlaneAnalysisPage, StepAnalysisPage, ComparisonAnalysisPage,
-             PlotToolbar, AnalysisWorker, SurfaceCanvas, ComparisonCanvas,
-             analyze_antivib, measured_spectrum(), reconstruct_sfv4)
-        # 实际编译并执行找峰内核，检测分发包缺少 LLVM 或运行库的情况。
-        peak, _, _ = _peaks(np.array([[0., 1., 0., 0.]], np.float32), np.array([2.]),
-                            np.array([1.]), 4, .05)
-        if not np.allclose(peak, [.05]):
-            return 1
+             PlotToolbar, AnalysisWorker, SurfaceCanvas, ComparisonCanvas, fit_intervals, analyze_metro)
         return 0
 
     # 先登记 EXE，再加载图形库；安装器可在首次正常启动前单独执行此入口。

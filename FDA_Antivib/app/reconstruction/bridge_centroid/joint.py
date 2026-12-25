@@ -188,7 +188,7 @@ def joint_fit(ref, z, height, q, spectrum, gauge, dynamic, osc, frames, basis=No
 
 
 def _fit_once(ref, z, height, q, spectrum, gauge, dynamic, osc, frames, basis, constraint,
-              fixed_motion=None, *, fixed_positions=False):
+              fixed_motion=None, *, fixed_positions=False, intervals=None):
     n = len(z)
     raw = center_rows(ref.raw)
     weights = 1 / ref.noise
@@ -248,7 +248,11 @@ def _fit_once(ref, z, height, q, spectrum, gauge, dynamic, osc, frames, basis, c
         if iteration == max_updates:
             break
         # 仅留出对照的固定名义位置模型没有运动自由度。正式重建沿用原求解路径。
-        if fixed_positions:
+        if intervals is not None and not dynamic:
+            # 无动态证据时只更新可估间隔共有的步长增量，不改变预测间隔。
+            v = (intervals.uniform / linalg.norm(intervals.uniform))[:, None]
+            f = np.array([max((v.T @ (information + precision) @ v).item(), EPS)])
+        elif fixed_positions:
             v, f = np.empty((n, 0)), np.empty(0)
         else:
             v, f = _motion_modes(symmetric(information + precision), basis, frames, dynamic, fringe, n)
@@ -267,6 +271,8 @@ def _fit_once(ref, z, height, q, spectrum, gauge, dynamic, osc, frames, basis, c
                 lm_h = v.T @ (g_normal - c @ lm_s @ c.T + precision) @ v
                 delta_z = v @ linalg.solve(lm_h + trust * f.max() * np.eye(len(lm_h)),
                                            v.T @ (g_score - c @ lm_s @ gs - drift), check_finite=False)
+            if intervals is not None:
+                delta_steps = intervals.increments(delta_z)
             delta_s = ns @ (lm_s @ (gs - c.T @ delta_z))
             ds = delta_s[:len(q)] + 1j * delta_s[len(q):]
             change = ((delay * ds) @ sample.T).real * (amp * weights)
@@ -275,7 +281,11 @@ def _fit_once(ref, z, height, q, spectrum, gauge, dynamic, osc, frames, basis, c
                                     max(np.max(np.abs(delta_z)), np.max(np.abs(delta_h)), EPS)))
             for _ in range(12):
                 trial_s = gauge.apply(spectrum + alpha * ds)
-                trial_z, trial_h = z + alpha * delta_z, height + alpha * delta_h
+                if intervals is None:
+                    trial_z = z + alpha * delta_z
+                else:
+                    trial_steps, trial_z = intervals.propose(delta_steps, alpha)
+                trial_h = height + alpha * delta_h
                 trial_wave = fringe_field(trial_z, trial_h, q, trial_s)
                 trial_residual = (raw - np.maximum(0, amplitude(trial_wave, raw)) * trial_wave) * weights
                 value = np.sum(trial_residual**2) + trial_z @ precision @ trial_z
@@ -294,6 +304,8 @@ def _fit_once(ref, z, height, q, spectrum, gauge, dynamic, osc, frames, basis, c
         updates.append((linalg.norm(trial_s - spectrum) / max(linalg.norm(spectrum), EPS),
                         1000 * np.sqrt(np.mean((trial_z - z)**2)),
                         1000 * np.sqrt(np.mean((trial_h - height)**2))))
+        if intervals is not None:
+            intervals.steps = trial_steps
         z, height, spectrum = trial_z, trial_h, trial_s
         trust = max(trust / 2, 1e-9)
         accepted_steps += 1

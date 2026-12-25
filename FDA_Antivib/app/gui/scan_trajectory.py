@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QPushButton, QVB
 from app.core.scan_trajectory import ScanTrajectory, ScanTrajectoryError, export_scan_trajectory
 from app.gui.mpl_canvas import TabFigureCanvas
 from app.gui.mpl_font import configure_matplotlib_fonts
-from app.reconstruction.bridge_config import BRIDGE_MODES, CENTROID
+from app.reconstruction.bridge_config import BRIDGE_MODES, CENTROID_MODES
 
 
 class ScanTrajectoryTab(QWidget):
@@ -80,7 +80,7 @@ class ScanTrajectoryTab(QWidget):
         # 两条线共用原始帧号和相同区间，避免跨越无观测步长连线。
         frame_ids = np.arange(1, trajectory.nominal_nm.size+1)
         frames = frame_ids[selected]
-        centroid = method == CENTROID
+        centroid = method in CENTROID_MODES
         titles = ('Nominal', 'Estimated') if centroid else ('名义扫描路线', '估计扫描路线')
         for i, segment in enumerate(segments):
             self.axes.plot(frame_ids[segment], trajectory.nominal_nm[segment], color='#0000ff',
@@ -102,9 +102,6 @@ class ScanTrajectoryTab(QWidget):
         if method in BRIDGE_MODES:
             self.status.setText(f'{BRIDGE_MODES[method]} · 第 {frames[0]}–{frames[-1]} 帧'
                                 f' · {len(segments)} 段有效轨迹')
-        elif method == 'sfv4':
-            self.status.setText(f'SF-V4 · 有效参考区覆盖帧 {observed_frames[0]-1}–{observed_frames[-1]}'
-                                f'  ·  显示帧 {frames[0]}–{frames[-1]}')
         else:
             self.status.setText(f'观测区间：{observed_frames[0]}～{observed_frames[-1]}帧；'
                                 f'显示：{frames[0]}～{frames[-1]}帧，两端为名义步长。'

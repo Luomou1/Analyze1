@@ -28,7 +28,7 @@ EXTRA_LEGEND = {
     "位置标准差": "Position SD", "步长标准差": "Step SD",
     "修正前": "Before correction", "修正后": "After correction", "保留原解": "Original fit",
     "首次拟合": "First fit", "级次复核拟合": "Refit", "未采用的复核拟合": "Rejected refit",
-    "无已接受更新": "No accepted updates",
+    "无已接受更新": "No accepted updates", "初始化": "Initial",
 }
 
 
@@ -45,6 +45,8 @@ def panel_status(result, kind):
         return "位置标准差以各连续条纹段的信息最强帧为基准。数值表示当前解附近的不确定度，缺测处断开。"
     check = data["bridgev2_fit"].get("orderCheck")
     if kind == ORDER:
+        if "freeIntervals" in data["bridgev2_fit"]:
+            return "仅更新连续有效区域内可辨识的间隔。虚线保留初始化步长。"
         if not check:
             return "本轮未触发条纹级次复核，仅显示原解。"
         if not check["accepted"]:
@@ -115,7 +117,15 @@ def _order_profiles(data, frames):
     check = fit.get("orderCheck")
     delta = 1000 * data["scan_position_correction_um"]
     steps = 1000 * data["scan_step_used_um"]
-    if check and check["accepted"]:
+    if "freeIntervals" in fit:
+        initial = data["bridgev2_initial_positions_um"]
+        offset = (initial - data["scan_positions_raw_um"])*1000
+        pos = (Curve("初始化", frames, np.where(np.isfinite(delta), offset, np.nan)),
+               Curve("有效估计", frames, delta))
+        inc = (Curve("初始化", frames[1:], 1000*np.diff(initial)),
+               Curve("有效估计", frames[1:], steps))
+        prefix = "初始化与联合优化"
+    elif check and check["accepted"]:
         # 两次拟合都在算法内部的扫描起点下表示。不能把解包初值当作修正前轨迹。
         before = np.full(len(frames), np.nan)
         before[fit["activeFrames"]] = check["firstPositionNm"]

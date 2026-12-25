@@ -47,12 +47,15 @@ def _envelope_splits(env, strong, segment, sigma):
     return None, shared
 
 
-def detect_islands(ref, visible):
+def detect_islands(ref, visible, *, counts=None):
     """暗区、切口像素重叠及双峰弱连接依次判断两个波包是否连通。"""
     env = ref.envelope()
     minimum = max(6, int(.02 * len(env)))
     strong = (env > 6 * ref.noise) & (env > .08 * env.max(axis=1, keepdims=True))
-    strict = (strong.sum(axis=0) >= minimum) & visible
+    qualifying = strong.sum(axis=0)
+    if counts is not None:
+        counts["count"] = qualifying
+    strict = (qualifying >= minimum) & visible
     closed = np.convolve(np.convolve(strict, np.ones(3), mode="same") > 0,
                          np.ones(3), mode="same") == 3
     base = []
@@ -108,6 +111,16 @@ def _robust_line(time, z, fringe):
 
 
 @dataclass
+class IntervalCores:
+    cores: list
+    pixel_groups: list
+    active_frames: np.ndarray
+    width: float
+    phase: float
+    dynamic: bool
+
+
+@dataclass
 class Bridge:
     cores: list
     pixel_groups: list
@@ -123,7 +136,7 @@ class Bridge:
     within_step_se: float
 
 
-def bridge_clock(ref, raw_islands, strict, closed, step, wavelength, width):
+def bridge_clock(ref, raw_islands, strict, closed, step, wavelength, width, *, intervals=False):
     n = ref.raw.shape[1]
     fringe = wavelength / 2
     excess = np.maximum(ref.envelope()**2 - 4 * ref.variance[:, None], 0)
@@ -141,11 +154,15 @@ def bridge_clock(ref, raw_islands, strict, closed, step, wavelength, width):
         hi = (segment[-1] + raw_islands[i+1][0]) // 2 if i+1 < len(raw_islands) else n-1
         window = np.arange(max(0, segment[0] - 8), min(n, segment[-1] + 9))
         owned = (window >= lo) & (window <= hi)
-        can_fit = closed[window] & owned
+        can_fit = (strict if intervals else closed)[window] & owned
         if len(window) < 16 or can_fit.sum() < 6:
             continue
         try:
-            local = optical_clock(ref.subset(pixels, window), step, wavelength, width, can_fit)
+            if intervals:
+                from .intervals import interval_clock
+                local = interval_clock(ref.subset(pixels, window), step, wavelength, width, can_fit)
+            else:
+                local = optical_clock(ref.subset(pixels, window), step, wavelength, width, can_fit)
         except ValueError as error:
             if str(error) != "光谱超出可采样频带。":
                 raise
@@ -178,6 +195,10 @@ def bridge_clock(ref, raw_islands, strict, closed, step, wavelength, width):
 
     if len(cores) < 2:
         return None
+    if intervals:
+        # 局部筛选仅选参考块和谱初值。段间距由全帧初始间隔决定。
+        return IntervalCores(cores, groups, np.sort(np.concatenate(cores)), float(np.median(widths)),
+                             float(np.angle(np.exp(1j*np.asarray(phases)).sum())), dynamic)
     # 名义步长锁住各段均值，段内仍由灰度数据修正。
     active = np.concatenate(cores)
     arrangement = np.argsort(active)

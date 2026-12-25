@@ -4,7 +4,9 @@ import numpy as np
 from scipy.interpolate import CubicSpline, interp1d
 from threadpoolctl import threadpool_limits
 
+from ..bridge_config import CENTROID, IMPROVED
 from .clock import optical_clock
+from .intervals import continuous_support, fit_intervals, interval_clock
 from .islands import bridge_clock, detect_islands
 from .joint import SpectrumGauge, joint_fit, observable
 from .model import EPS, TAU, amplitude, center_rows, initial_bandwidth, optical_spectrum, photon_support, sample_references, whole_height
@@ -99,7 +101,7 @@ def extend_ends(initial, fitted, observed):
     return extended
 
 
-def _run(cube, step, k0, limit, k0_source, valid_pixels, progress):
+def _run(cube, step, k0, limit, k0_source, valid_pixels, progress, improved):
     n = cube.shape[-1]
     center = 2 * k0
     wavelength, fringe = 2 * TAU / center, TAU / center
@@ -108,9 +110,20 @@ def _run(cube, step, k0, limit, k0_source, valid_pixels, progress):
     if visible.sum() < 4:
         raise ValueError("有条纹的曝光少于四帧。")
     width = initial_bandwidth(ref.raw, step, wavelength)
-    islands, strict, closed, reason, min_neck = detect_islands(ref, visible)
-    bridge = bridge_clock(ref, islands, strict, closed, step, wavelength, width) if len(islands) >= 2 else None
-    if bridge is None:
+    islands, strict, closed, reason, min_neck = detect_islands(ref, visible, counts=envelope if improved else None)
+    bridge = (bridge_clock(ref, islands, strict, closed, step, wavelength, width, intervals=improved)
+              if len(islands) >= 2 else None)
+    if improved:
+        # 全帧初始化先保留全部严格达标帧。只有进入联合拟合前才去掉孤立短段。
+        init_mask = strict if bridge is None else np.isin(np.arange(n), bridge.active_frames)
+        clock = interval_clock(ref, step, wavelength, width, init_mask)
+        keep = continuous_support(init_mask)
+        active = np.flatnonzero(keep)
+        z = clock.position
+        seed = bridge if bridge is not None else clock
+        width, phase, dynamic = seed.width, seed.phase, seed.dynamic
+        envelope.update(visible=keep, strict=strict, isolated=init_mask & ~keep)
+    elif bridge is None:
         clock = optical_clock(ref, step, wavelength, width, visible)
         z, width, phase = clock.position, clock.width, clock.phase
         oscillator, dynamic = clock.oscillator, clock.dynamic or bool(len(clock.oscillator))
@@ -125,7 +138,8 @@ def _run(cube, step, k0, limit, k0_source, valid_pixels, progress):
     initial_spectrum = spectrum.copy()
     sampled = ref
     if bridge is None:
-        all_h = whole_height(ref.raw, z, q, spectrum)
+        all_h = (whole_height(ref.raw[:, active], z[active], q, spectrum) if improved
+                 else whole_height(ref.raw, z, q, spectrum))
         selected = np.flatnonzero(np.isfinite(all_h))
         height = all_h[selected]
         groups = [np.arange(len(height))]
@@ -147,33 +161,40 @@ def _run(cube, step, k0, limit, k0_source, valid_pixels, progress):
         progress(38)
     ref = ref.subset(selected)
     fit_refs = ref.subset(slice(None), active)
-    z_fitted, height, spectrum, fit, information = joint_fit(
-        fit_refs, z[active], height, q, spectrum, gauge, dynamic, oscillator, active, basis, constraint)
-    z = z.copy()
-    z[active] = z_fitted
+    if improved:
+        cores = bridge.cores if bridge is not None else [active]
+        z, height, spectrum, fit, observed, edges, sd, step_sd, anchor = fit_intervals(
+            fit_refs, clock.intervals, height, q, spectrum, gauge, dynamic, active, cores)
+        fit["isolatedFrames"] = np.flatnonzero(init_mask & ~keep)
+    else:
+        z_fitted, height, spectrum, fit, information = joint_fit(
+            fit_refs, z[active], height, q, spectrum, gauge, dynamic, oscillator, active, basis, constraint)
+        z = z.copy()
+        z[active] = z_fitted
     fit["motionUpdateNm"] = 1000 * (z - initial)
     fit["activeFrames"] = active
     if progress:
         progress(76)
 
-    observed = np.zeros(n, dtype=bool)
-    edges = np.zeros(n - 1, dtype=bool)
-    sd, step_sd = np.full(n, np.nan), np.full(n - 1, np.nan)
-    if bridge is None:
-        obs, sub_edges, sub_sd, sub_step_sd, anchor_local = observable(information, fringe)
-        observed[active], sd[active], anchor = obs, sub_sd, active[anchor_local]
-        adjacent = np.flatnonzero(np.diff(active) == 1)
-        edges[active[adjacent]], step_sd[active[adjacent]] = sub_edges[adjacent], sub_step_sd[adjacent]
-    else:
-        for core in bridge.cores:
-            loc = np.searchsorted(active, core)
-            obs, sub_edges, sub_sd, sub_step_sd, _ = observable(information[np.ix_(loc, loc)], fringe)
-            observed[core], sd[core] = obs, sub_sd
-            edges[core[:-1]], step_sd[core[:-1]] = sub_edges, sub_step_sd
-        support_score = np.full(n, -np.inf)
-        support_score[active] = np.diag(information)
-        support_score[~observed] = -np.inf
-        anchor = int(np.argmax(support_score))
+    if not improved:
+        observed = np.zeros(n, dtype=bool)
+        edges = np.zeros(n - 1, dtype=bool)
+        sd, step_sd = np.full(n, np.nan), np.full(n - 1, np.nan)
+        if bridge is None:
+            obs, sub_edges, sub_sd, sub_step_sd, anchor_local = observable(information, fringe)
+            observed[active], sd[active], anchor = obs, sub_sd, active[anchor_local]
+            adjacent = np.flatnonzero(np.diff(active) == 1)
+            edges[active[adjacent]], step_sd[active[adjacent]] = sub_edges[adjacent], sub_step_sd[adjacent]
+        else:
+            for core in bridge.cores:
+                loc = np.searchsorted(active, core)
+                obs, sub_edges, sub_sd, sub_step_sd, _ = observable(information[np.ix_(loc, loc)], fringe)
+                observed[core], sd[core] = obs, sub_sd
+                edges[core[:-1]], step_sd[core[:-1]] = sub_edges, sub_step_sd
+            support_score = np.full(n, -np.inf)
+            support_score[active] = np.diag(information)
+            support_score[~observed] = -np.inf
+            anchor = int(np.argmax(support_score))
 
     model_nm = 1000 * (z - z[anchor])
     position_nm = np.where(observed, model_nm, np.nan)
@@ -191,14 +212,14 @@ def _run(cube, step, k0, limit, k0_source, valid_pixels, progress):
         raise ValueError("联合拟合未能保持指定的重心 K0。请核对波数、步长与条纹频带。")
 
     # 求高和观测判定已经结束。延拓仅供单独的诊断图和工作表使用。
-    display_z = extend_ends(initial, z, observed)
+    display_z = z if improved else extend_ends(initial, z, observed)
     if progress:
         progress(92)
     from .validation import compare_references, reference_errors
     errors = reference_errors(fit_refs.raw, z[active], height, q, spectrum)
-    validation = compare_references(sampled, observed, step, k0, bridge is not None)
+    validation = compare_references(sampled, observed, step, k0, bridge is not None, improved=improved)
     diagnostics = {
-        "algorithm": "v8-3-1-bridgev2-centroid", "gaugePower": 2, "k0Source": k0_source,
+        "algorithm": (IMPROVED if improved else CENTROID).replace("_", "-"), "gaugePower": 2, "k0Source": k0_source,
         "commonK0RadPerUm": k0, "commonK0ValidPixels": valid_pixels, "saturatedPixels": int(saturated.sum()),
         "modelOriginNm": 1000 * z[anchor], "modelPositionNm": 1000 * (display_z - z[anchor]),
         "initialModelPositionNm": 1000 * initial, "initialSpectrum": initial_spectrum,
@@ -217,7 +238,7 @@ def _run(cube, step, k0, limit, k0_source, valid_pixels, progress):
     return {"h": full_h, "z": position_nm, "d": diagnostics}
 
 
-def reconstruct(cube, step_um, k0, maximum, k0_source, valid_pixels, progress=None):
+def reconstruct(cube, step_um, k0, maximum, k0_source, valid_pixels, progress=None, *, improved=False):
     """前端负责校验输入并用共用的 FFT 预览函数求自动 K0。"""
     with threadpool_limits(limits=2, user_api="blas"):
-        return _run(cube, step_um, k0, maximum, k0_source, valid_pixels, progress)
+        return _run(cube, step_um, k0, maximum, k0_source, valid_pixels, progress, improved)

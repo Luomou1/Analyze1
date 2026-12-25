@@ -19,6 +19,7 @@ class Clock:
     dynamic: bool
     oscillator: np.ndarray
     observed: np.ndarray
+    intervals: np.ndarray | None = None
 
 
 def _table(period, step, wavelength, width, phase):
@@ -189,7 +190,7 @@ def _ar_factor(n, ar):
     return np.eye(n) - ar[0] * np.eye(n, k=-1) - ar[1] * np.eye(n, k=-2)
 
 
-def _frame_profile(ref, line, height, table, fringe, visible, offset):
+def _frame_profile(ref, line, height, table, fringe, visible, offset, *, time_mask=None):
     residual, amp, wave, slope = reference_residual(ref.raw, line + offset, height, table)
     baseline = (ref.raw - amp * wave).mean(axis=1, keepdims=True)
     weighted_amp = amp / ref.noise
@@ -197,6 +198,8 @@ def _frame_profile(ref, line, height, table, fringe, visible, offset):
     information = ((weighted_amp * slope)**2).sum(axis=0)
     strong = visible & (information > (12 / fringe)**2)
     if not np.any(strong):
+        if time_mask is not None:
+            return np.zeros(len(time_mask)), np.zeros(2), 0., np.zeros_like(time_mask)
         return np.zeros_like(offset), np.zeros(2), 0., strong
     weighted_residual = residual / ref.noise
     score = ((weighted_amp * slope) * weighted_residual).sum(axis=0)
@@ -220,6 +223,19 @@ def _frame_profile(ref, line, height, table, fringe, visible, offset):
     aa, bb, ab = (a*a).sum(axis=0), (b*b).sum(axis=0), (a*b).sum(axis=0)
     diversity = np.maximum(0, 4 * (aa * bb - ab**2) / np.maximum((aa + bb)**2, TINY))
     first = _select_branch(centers, loss, variance, offset * diversity, np.full(n, 1/sigma0**2))
+    if time_mask is not None:
+        # 条纹拟合只读有效曝光，AR(2) 仍按真实帧序计时。暗区方差无穷大，
+        # 因而支路选择只保留运动预测，也不会把缺口两侧误当成连续三帧。
+        n = len(time_mask)
+        full_strong = np.zeros(n, dtype=bool)
+        full_strong[time_mask] = strong
+        full_first = np.zeros(n)
+        full_first[time_mask] = first
+        first, strong = full_first, full_strong
+        size = (len(centers), n)
+        values, costs, variances = np.zeros(size), np.zeros(size), np.full(size, np.inf)
+        values[:, time_mask], costs[:, time_mask], variances[:, time_mask] = centers, loss, variance
+        centers, loss, variance = values, costs, variances
     ar, sigma = np.zeros(2), sigma0
     indices = np.flatnonzero(strong[2:] & strong[1:-1] & strong[:-2]) + 2
     if len(indices) >= 8:
@@ -249,7 +265,7 @@ def _frame_profile(ref, line, height, table, fringe, visible, offset):
     return e, ar, sigma, strong
 
 
-def _coupled_correction(ref, line, e, height, table, fringe, ar, sigma, t):
+def _coupled_correction(ref, line, e, height, table, fringe, ar, sigma, t, *, frames=None):
     if sigma <= 0:
         return e, height, 0.
     n = len(e)
@@ -259,10 +275,16 @@ def _coupled_correction(ref, line, e, height, table, fringe, ar, sigma, t):
     qx = q @ x
     bt = linalg.solve(x.T @ qx, qx.T, assume_a="pos", check_finite=False)
     precision = symmetric(q - qx @ bt)
-    basis = linalg.null_space(np.ones((1, n)))
+    # 改进版每列仅影响该间隔之后的帧。灰度残差只落在有观测的行上。
+    intervals = frames is not None
+    if intervals:
+        basis = np.tri(n, n-1, k=-1)
+    else:
+        frames = slice(None)
+        basis = linalg.null_space(np.ones((1, n)))
     noise = ref.noise
     for _ in range(5):
-        residual, amp, wave, derivative = reference_residual(ref.raw, line + e, height, table)
+        residual, amp, wave, derivative = reference_residual(ref.raw, line[frames] + e[frames], height, table)
         residual /= noise
         u = amp / noise * derivative
         f = row_unit(center_rows(wave))
@@ -270,18 +292,25 @@ def _coupled_correction(ref, line, e, height, table, fringe, ar, sigma, t):
         ih = np.maximum(row_square(up), TINY)
         qh = up / np.sqrt(ih)[:, None]
         uf, uh = u * f, u * qh
-        information = symmetric(np.diag((u*u).sum(axis=0)) - (u.T @ u)/n - uf.T @ uf - uh.T @ uh)
+        information = symmetric(np.diag((u*u).sum(axis=0)) - (u.T @ u)/u.shape[1] - uf.T @ uf - uh.T @ uh)
         reduced_residual = residual - qh * (qh * residual).sum(axis=1, keepdims=True)
         score = (u * reduced_residual).sum(axis=0)
+        if intervals:
+            all_info, all_score = np.zeros((n, n)), np.zeros(n)
+            all_info[np.ix_(frames, frames)] = information
+            all_score[frames] = score
+            information, score = all_info, all_score
         a = basis.T @ (information + precision) @ basis
         dz = basis @ (pinv_absolute(a, EPS * max(a.shape) * linalg.norm(a, 2)) @
                       (basis.T @ (score - precision @ e)))
-        dh = (up * (u * dz - residual)).sum(axis=1) / ih
-        alpha = min(1., fringe / (5 * max(np.max(np.abs(dz)), np.max(np.abs(dh)), EPS)))
+        dh = (up * (u * dz[frames] - residual)).sum(axis=1) / ih
+        # 仅用共同零点消除对迭代步幅的影响，不平移任一条纹段。
+        common = dz.mean() if intervals else 0.
+        alpha = min(1., fringe / (5 * max(np.max(np.abs(dz-common)), np.max(np.abs(dh-common)), EPS)))
         before = np.sum(residual**2) + e @ precision @ e
         for _ in range(8):
             ee, hh = e + alpha * dz, height + alpha * dh
-            trial = reference_residual(ref.raw, line + ee, hh, table)[0] / noise
+            trial = reference_residual(ref.raw, line[frames] + ee[frames], hh, table)[0] / noise
             if np.sum(trial**2) + ee @ precision @ ee <= before:
                 e, height = ee, hh
                 break

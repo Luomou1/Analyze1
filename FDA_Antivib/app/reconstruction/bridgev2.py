@@ -1,7 +1,7 @@
 """重心版在 Python 进程内估计 K0、扫描轨迹、公共复谱和高度。"""
 import numpy as np
 
-from app.reconstruction.bridge_config import BRIDGE_MODES, CENTROID, PEAK
+from app.reconstruction.bridge_config import BRIDGE_MODES, CENTROID, CENTROID_MODES, IMPROVED, PEAK
 from app.reconstruction.bridge_peak import run_peak_matlab as _run_matlab
 
 
@@ -73,7 +73,7 @@ def analyze_bridgev2(cube, step_um, start_um, maximum, common_k0, progress=None,
         raise ValueError("K0 必须为 0 或低于采样上限 π/(2×步长) 的有限正数。")
     if progress:
         progress(5)
-    if mode == CENTROID:
+    if mode in CENTROID_MODES:
         from app.reconstruction.bridge_centroid import reconstruct
 
         automatic = k0 == 0
@@ -83,13 +83,13 @@ def analyze_bridgev2(cube, step_um, start_um, maximum, common_k0, progress=None,
             preview = preview_centroid(data, step_um, maximum, preview_progress)
             k0, valid_pixels = preview["k0_value"], preview["candidate_count"]
         result = reconstruct(data, step_um, k0, maximum, "automatic" if automatic else "manual",
-                             valid_pixels, progress)
+                             valid_pixels, progress, improved=mode == IMPROVED)
     elif mode == PEAK:
         result = _run_matlab(data, step_um, k0, maximum, mode)
     else:
         raise ValueError(f"未知重建模式：{mode}")
     d = result["d"]
-    if d["algorithm"] != mode.replace("_", "-") or int(d["gaugePower"]) != (2 if mode == CENTROID else 16):
+    if d["algorithm"] != mode.replace("_", "-") or int(d["gaugePower"]) != (2 if mode in CENTROID_MODES else 16):
         raise RuntimeError("BridgeV2 返回的算法标识或光谱约束与所选模式不一致。")
     h = np.asarray(result["h"], dtype=float) + 1000 * start_um
     n = data.shape[-1]
@@ -121,7 +121,7 @@ def analyze_bridgev2(cube, step_um, start_um, maximum, common_k0, progress=None,
         bridgev2_iterations=int(d["iterations"]), bridgev2_bridged=bool(d["bridge"]["applied"]),
         bridgev2_saturated=int(d["saturatedPixels"]), bridgev2_sigma_nm=float(d["fit"]["innovationSigmaNm"]),
     )
-    if mode == CENTROID:
+    if mode in CENTROID_MODES:
         payload.update(
             bridgev2_backend="python",
             bridgev2_initial_spectrum=d["initialSpectrum"],
@@ -155,7 +155,7 @@ def smoke_test(mode) -> bool:
         and np.std(automatic["h_prime"]-height[:, :, 0]) < 5
         and np.allclose(automatic["h_prime"], manual["h_prime"], atol=1e-5, rtol=0)
     )
-    if passed and mode == CENTROID:
+    if passed and mode in CENTROID_MODES:
         from matplotlib.backends.backend_agg import FigureCanvasAgg
         from matplotlib.figure import Figure
         from app.core.result_model import AnalysisResult

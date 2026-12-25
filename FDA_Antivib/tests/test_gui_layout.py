@@ -189,10 +189,9 @@ def test_main_window_uses_guided_console_layout(qtbot, safe_main_window) -> None
     assert window.analysis_window_name.currentData() == "none"
     assert [window.analysis_method.itemData(i) for i in range(window.analysis_method.count())] == [
         "normal", "high", "high1g", "high2g", "high2g-new", "high2g-64",
-        "gfda", "gfda_1", "lg", "lg_jpr_v02", "sfv4",
+        "gfda", "gfda_1",
         "v8_3_1_bridgev2_peak", "v8_3_1_bridgev2_centroid",
-        "antivib", "antivib_as", "antivib_v02", "antivib_as_v02", "antivib_v03",
-        "gfda-metro", "modelfit", "originmodelfit", "fda",
+        "v8_3_1_bridgev2_centroid_improved", "gfda-metro", "fda",
     ]
     window.analysis_method.setCurrentIndex(window.analysis_method.findData("high2g"))
     assert window.analysis_mode_label.text() == "High 2G"

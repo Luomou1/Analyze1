@@ -16,8 +16,7 @@ import numpy as np
 from PySide6.QtCore import QObject, Signal, Slot
 
 from app.reconstruction.engine import analyze, preview_spectrum as estimate_global_k0
-from app.reconstruction.antivib_config import ANTIVIB_MODES
-from app.reconstruction.bridge_config import BRIDGE_MODES, CENTROID
+from app.reconstruction.bridge_config import BRIDGE_MODES, CENTROID_MODES, IMPROVED
 from app.reconstruction.high2g_new_config import High2GNewConfig
 from app.reconstruction.gfda_1_config import Gfda1Config, Gfda1SpectrumMode
 from app.reconstruction.metro_options import MetroOptions
@@ -74,7 +73,7 @@ class AnalysisWorker(QObject):
 
     def _resolve_sample_positions(self, sample_count: int) -> np.ndarray | None:
         """按采样模式解析并校验 sample positions。"""
-        if self.params.analysis_method in {"sfv4", CENTROID}:
+        if self.params.analysis_method in CENTROID_MODES:
             return None
         if self.params.sampling_mode != "nonuniform":
             return None
@@ -99,11 +98,6 @@ class AnalysisWorker(QObject):
             self.log.emit(f"MAT 数据已加载，尺寸={cube.shape}")
             return cube
 
-        if self.params.analysis_method == 'sfv4':
-            from spectra_f_v4.raw import read_cube
-            self.progress.emit(10)
-            self.log.emit('正在读取单轮 Mono12 原始帧')
-            return read_cube(self.params.folder)
         self.log.emit("\u6b63\u5728\u6536\u96c6\u56fe\u50cf\u6587\u4ef6...")
         files = collect_image_files(self.params.folder)
         if len(files) < 1:
@@ -147,7 +141,7 @@ class AnalysisWorker(QObject):
             sample_positions = self._resolve_sample_positions(cube.shape[2])
             # 公共 K0 阶段已经确认过有效范围时，正式分析直接复用同一段帧；
             # 只有用户跳过公共 K0 或数据源变化导致没有缓存时，才重新检测。
-            if self.params.analysis_method in ANTIVIB_MODES or self.params.analysis_method in {'sfv4', *BRIDGE_MODES, 'high2g-64', 'high2g-new', 'gfda_1', 'lg', 'lg_jpr_v02', 'gfda-metro', 'modelfit', 'originmodelfit'}:
+            if self.params.analysis_method in {*BRIDGE_MODES, 'high2g-64', 'high2g-new', 'gfda_1', 'gfda-metro'}:
                 active_range = None
             elif self.params.analysis_method == 'gfda':
                 # GFDA 需要包络两侧的直流与边界参考；保留全部真实采集帧。
@@ -172,31 +166,18 @@ class AnalysisWorker(QObject):
                 # N沿用有效范围长度；M保留整次扫描，按逐像素峰帧提取N点。
                 self.params.fda_config = replace(self.params.fda_config, window_length=cube.shape[-1])
                 cube = full_cube
-            if self.params.analysis_method in ANTIVIB_MODES:
-                from app.reconstruction.antivib_workflow import spatial_sample
-                cube = spatial_sample(cube, self.params.antivib_spatial_stride)
-                self.log.emit(f'{ANTIVIB_MODES[self.params.analysis_method]}：空间采样间隔={self.params.antivib_spatial_stride}，'
-                    f'原始尺寸={full_cube.shape}，计算尺寸={cube.shape}；保留全部时间帧，不插值回填。')
             self.last_cube = cube
             if active_range is None:
                 self.params.active_range = None
                 n = self.params.high2g_new_config.window_length(self.params.step_size,cube.shape[-1]) if self.params.analysis_method == 'high2g-new' else 64
-                if self.params.analysis_method in ANTIVIB_MODES:
-                    self.log.emit('Antivib使用完整扫描与冻结预设；独立时域后端和AS后端按名称分别执行。')
-                elif self.params.analysis_method in BRIDGE_MODES:
+                if self.params.analysis_method in BRIDGE_MODES:
                     scale = '全帧自动 K0' if not self.params.fixed_k0 else f'手动 K0={self.params.fixed_k0:g} rad/μm'
-                    backend = '正在运行原生联合重建。' if self.params.analysis_method == CENTROID else '正在启动本机 MATLAB。'
+                    backend = '正在运行原生联合重建。' if self.params.analysis_method in CENTROID_MODES else '正在启动本机 MATLAB。'
                     self.log.emit(f'{BRIDGE_MODES[self.params.analysis_method]} 使用全部 {cube.shape[-1]} 帧，{scale}。{backend}')
-                elif self.params.analysis_method == 'sfv4':
-                    self.log.emit(f'SF-V4 使用全部 {cube.shape[-1]} 帧，在原生 {cube.shape[0]} × {cube.shape[1]} 像素上重建')
-                elif self.params.analysis_method == 'lg_jpr_v02':
-                    self.log.emit('LG-JPR v0.2使用完整扫描，固定冻结预设；公共相位不作为机械轨迹。')
-                elif self.params.analysis_method == 'lg':
-                    self.log.emit('LG使用全部原始帧；原参考网格审核共享谱和运动，最终逐像素全分辨率恢复。')
                 elif self.params.analysis_method == 'gfda_1':
                     self.log.emit(_describe_gfda_1(self.params.gfda_1_config,
                         self.params.step_size, cube.shape[-1]))
-                elif self.params.analysis_method in {'gfda-metro', 'modelfit', 'originmodelfit'}:
+                elif self.params.analysis_method == 'gfda-metro':
                     self.log.emit(describe_metro_window(self.params.analysis_method, self.params.step_size,
                         cube.shape[-1], self.params.metro_options))
                 else:
@@ -214,7 +195,7 @@ class AnalysisWorker(QObject):
             actual_unwrap = ('原厂峰双向展开' if analysis_method == 'fda' else
                              'Metro左向右展开' if analysis_method == 'high2g-new' else self.params.unwrap_method)
             self.progress.emit(35)
-            if analysis_method not in {'sfv4', *BRIDGE_MODES}:
+            if analysis_method not in BRIDGE_MODES:
                 self.log.emit(
                     f"正在分析：拟合={self.params.fitting_method}，解包裹={actual_unwrap}，"
                     f"工作流={analysis_method}，窗函数={self.params.window_name}，补零={self.params.zero_padding_mode}"
@@ -233,9 +214,6 @@ class AnalysisWorker(QObject):
                 metro_options=self.params.metro_options,
                 gfda_1_config=self.params.gfda_1_config,
             )
-            if analysis_method in ANTIVIB_MODES:
-                result['antivib_spatial_stride'] = self.params.antivib_spatial_stride
-                result['antivib_source_shape'] = full_cube.shape
             if active_range is not None:
                 result["active_range"] = np.asarray([active_range.start_frame, active_range.end_frame], dtype=np.int32)
                 result["active_ranges"] = np.asarray(active_range.ranges, dtype=np.int32)
@@ -244,9 +222,7 @@ class AnalysisWorker(QObject):
                 result['fda_total_frames'] = cube.shape[-1]
             analysis_result = AnalysisResult.from_mapping(result)
             self.progress.emit(90)
-            if analysis_method in ANTIVIB_MODES:
-                self.log.emit(f'{ANTIVIB_MODES[analysis_method]}分析完成，空间网格={cube.shape[:2]}，完整{cube.shape[2]}帧。')
-            elif analysis_method in BRIDGE_MODES:
+            if analysis_method in BRIDGE_MODES:
                 state = '已收敛' if result['bridgev2_converged'] else '未收敛，' + result['bridgev2_termination']
                 self.log.emit(f"{BRIDGE_MODES[analysis_method]} {state}，K0={result['k0_value']:.6f} rad/μm，"
                               f"有效高度 {np.isfinite(result['h_prime']).sum():,} 像素。")
@@ -256,13 +232,15 @@ class AnalysisWorker(QObject):
                     pairs = '、'.join(f'{f}–{f+1}' for f in check['fromFrames'])
                     choice = '采用重新拟合结果' if check['accepted'] else '保留原解'
                     self.log.emit(f'条纹级次复核，第 {pairs} 帧，{choice}。')
-                if result['bridgev2_bridged']:
+                if analysis_method == IMPROVED:
+                    isolated = result['bridgev2_fit']['isolatedFrames']
+                    if len(isolated):
+                        ids = '、'.join(map(str, isolated+1))
+                        self.log.emit(f'孤立帧 {ids} 不参与联合优化和求高，保留初始化帧间隔。')
+                    if result['bridgev2_bridged']:
+                        self.log.emit('暗区及交界处保留初始化帧间隔，暗区位移无独立观测。')
+                elif result['bridgev2_bridged']:
                     self.log.emit('条纹分段，段间位置依赖输入步长。暗区位移无独立观测。')
-            elif analysis_method == 'sfv4':
-                self.log.emit(f"SF-V4 全图重建完成，有效像素 {result['sfv4_calibration']['finite_pixels']:,}")
-                self.log.emit(_frame_summary(result['sfv4_support']))
-            elif analysis_method == 'lg_jpr_v02':
-                self.log.emit(f"LG-JPR v0.2分析完成，使用完整{cube.shape[2]}帧原始计数。")
             else:
                 self.log.emit(f"分析完成，FFT长度={int(result.get('fft_length', cube.shape[2]))}。")
             self.finished.emit(analysis_result)
@@ -365,7 +343,7 @@ class GlobalK0Worker(QObject):
 
     def _resolve_sample_positions(self, sample_count: int) -> np.ndarray | None:
         """在非均匀采样模式下加载并校验 scan_log 位移数据。"""
-        if self.analysis_method == CENTROID:
+        if self.analysis_method in CENTROID_MODES:
             return None
         if self.sampling_mode != "nonuniform":
             return None
@@ -408,7 +386,7 @@ class GlobalK0Worker(QObject):
             sample_positions = self._resolve_sample_positions(cube.shape[2])
             left_expansion_frames = self.active_range_left_expansion_frames if self.expand_active_range else 0
             right_expansion_frames = self.active_range_right_expansion_frames if self.expand_active_range else 0
-            if self.analysis_method in {*BRIDGE_MODES, 'high2g-64', 'high2g-new', 'gfda_1', 'lg', 'lg_jpr_v02', 'gfda-metro', 'modelfit', 'originmodelfit'}:
+            if self.analysis_method in {*BRIDGE_MODES, 'high2g-64', 'high2g-new', 'gfda_1', 'gfda-metro'}:
                 active_range = None
             elif self.analysis_method == 'gfda':
                 cube, sample_positions, active_range = apply_known_active_range(
@@ -425,16 +403,12 @@ class GlobalK0Worker(QObject):
                 n = self.high2g_new_config.window_length(self.step_size,cube.shape[-1]) if self.analysis_method == 'high2g-new' else 64
                 band = 'Metro搜索频带及最多8点拟合' if self.analysis_method == 'high2g-new' else '自动连续功率带' if self.high2g64_auto_band else f'主峰左右各{self.window_size}点'
                 if self.analysis_method in BRIDGE_MODES:
-                    rule = '去底噪功率谱主瓣重心' if self.analysis_method == CENTROID else '有效像素插值峰均值'
+                    rule = '去底噪功率谱主瓣重心' if self.analysis_method in CENTROID_MODES else '有效像素插值峰均值'
                     self.log.emit(f'{BRIDGE_MODES[self.analysis_method]} 使用完整 {cube.shape[-1]} 帧的{rule}计算 K0。')
-                elif self.analysis_method == 'lg_jpr_v02':
-                    self.log.emit('LG-JPR v0.2预览内部初始化载频，完整原始帧保留。')
-                elif self.analysis_method == 'lg':
-                    self.log.emit('LG公共K0预览使用固定GFDA-1初始化；正式运行另执行LG审核。')
                 elif self.analysis_method == 'gfda_1':
                     self.log.emit(_describe_gfda_1(self.gfda_1_config,
                         self.step_size, cube.shape[-1]))
-                elif self.analysis_method in {'gfda-metro', 'modelfit', 'originmodelfit'}:
+                elif self.analysis_method == 'gfda-metro':
                     self.log.emit(describe_metro_window(self.analysis_method, self.step_size,
                         cube.shape[-1], self.metro_options))
                 else:
@@ -448,8 +422,7 @@ class GlobalK0Worker(QObject):
                 self.log.emit(f"公共 K0 已加载 {sample_positions.shape[0]} 个 scan_log 非均匀采样位置。")
 
             self.progress.emit(55)
-            self.log.emit('正在按LG-JPR v0.2冻结参考策略学习初始载频...'
-                if self.analysis_method == 'lg_jpr_v02' else "正在计算全部有效像素的公共 K0...")
+            self.log.emit('正在计算全部有效像素的公共 K0...')
             result = estimate_global_k0(
                 intensity_data=cube,
                 step_size=self.step_size,

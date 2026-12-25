@@ -99,8 +99,6 @@ class PixelAnalysisWindow(QMainWindow):
             f"\u56fe\u5c42: {layer_name} | x={payload['x']}, y={payload['y']} | "
             f"\u62df\u5408={fitting_method} | \u89e3\u5305\u88f9={unwrap_method}"
         )
-        if payload.get('analysis_method') == 'lg':
-            self.header_label.setText(self.header_label.text()+' | LG | '+payload['lg_scope'])
         is_high2g64 = payload.get('analysis_method') == 'high2g-64'
         is_high2g_new = payload.get('analysis_method') == 'high2g-new'
         is_gfda1 = payload.get('analysis_method') == 'gfda_1'
@@ -147,10 +145,6 @@ class PixelAnalysisWindow(QMainWindow):
 
         self.raw_axes.clear()
         self.raw_axes.plot(payload['signal_x'], payload['signal_raw_y'], color="#1f77b4", linewidth=1.2)
-        if payload.get('lg_prediction') is not None:
-            self.raw_axes.plot(payload['signal_x'],payload['lg_prediction'],color='#d97706',
-                               linewidth=1.,label='LG共享谱模型')
-            self.raw_axes.legend(prop=FONT_PROP)
         if has_difference or is_gfda1:
             self.raw_axes.plot(payload['full_signal_x'], payload['full_signal_y'], color='#9a9a9a',
                                linewidth=.7, zorder=0)

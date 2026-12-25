@@ -43,7 +43,7 @@ def _extract_array(result: Mapping[str, Any], *keys: str) -> np.ndarray:
         # 只要当前键在结果字典里，就立即取出并返回。
         if key in result:
             # 统一转成 `float32`，这样 GUI、导出、测试都能用稳定的数据类型。
-            native = result.get('analysis_method') in {'sfv4', *BRIDGE_MODES}
+            native = result.get('analysis_method') in BRIDGE_MODES
             dtype = np.float64 if native and key in ('h_prime', 'heightMap_prime') else np.float32
             return np.asarray(result[key], dtype=dtype)
     # 如果一个候选键都没找到，就抛出明确错误，避免后面静默出错。

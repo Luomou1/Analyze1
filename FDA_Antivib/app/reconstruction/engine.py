@@ -4,8 +4,7 @@ from app.reconstruction.spectrum import reconstruct_spectrum
 from app.reconstruction.high1g import reconstruct_high1g
 from app.reconstruction.high import reconstruct_high
 from app.reconstruction.high2g import reconstruct_high2g
-from app.reconstruction.antivib_config import ANTIVIB_MODES
-from app.reconstruction.bridge_config import BRIDGE_MODES, CENTROID
+from app.reconstruction.bridge_config import BRIDGE_MODES, CENTROID_MODES
 
 
 def analyze(cube,step_um,mode='normal',start_um=0,maximum=4095,progress=None,unwrap_method="exe",window_size=3,common_k0=None,gfda_calibration_path=None,fda_config=None,peak_frames=None,input_valid=None,full_scan=None,active_start_frame=0,high2g_new_config=None,high2g64_auto_band=True,metro_options=None,gfda_1_config=None):
@@ -14,22 +13,7 @@ def analyze(cube,step_um,mode='normal',start_um=0,maximum=4095,progress=None,unw
         if gfda_calibration_path is not None:
             raise ValueError('BridgeV2 不读取 GFDA 校正文件。')
         return analyze_bridgev2(cube, step_um, start_um, maximum, common_k0, progress, mode=mode)
-    if mode == 'sfv4':
-        from app.reconstruction.sfv4_workflow import analyze_sfv4
-        if common_k0 is not None or gfda_calibration_path is not None:
-            raise ValueError('SF-V4 从本轮条纹估计载频和扫描轨迹，请使用自动设置。')
-        return analyze_sfv4(cube, step_um, start_um, maximum, progress)
-    if mode in ANTIVIB_MODES:
-        from app.reconstruction.antivib_workflow import analyze_antivib
-        return analyze_antivib(cube,step_um,mode,start_um,maximum,progress,
-                               common_k0,gfda_calibration_path)
-    if mode == 'lg_jpr_v02':
-        from app.reconstruction.jpr_workflow import analyze_jpr
-        return analyze_jpr(np.asarray(cube),step_um,start_um,maximum,progress,common_k0)
-    if mode == 'lg':
-        from app.reconstruction.lg_workflow import analyze_lg
-        return analyze_lg(np.asarray(cube),step_um,start_um,maximum,progress,common_k0,gfda_calibration_path)
-    if mode in {'gfda-metro', 'modelfit', 'originmodelfit'}:
+    if mode == 'gfda-metro':
         from app.reconstruction.metro_workflows import analyze_metro
         return analyze_metro(np.asarray(cube),step_um,mode,start_um,maximum,progress,
             common_k0,gfda_calibration_path,metro_options)
@@ -138,42 +122,21 @@ def preview_spectrum(intensity_data,step_size,candidate_ratio=.1,**options):
     if method in BRIDGE_MODES:
         if options.get("sample_positions_um") is not None:
             raise ValueError("BridgeV2 自动 K0 需要均匀名义扫描步长。")
-        if method == CENTROID:
+        if method in CENTROID_MODES:
             from app.reconstruction.bridgev2 import preview_centroid
-            return preview_centroid(intensity_data, step_size, options.get('maximum_scan_value', 4095),
-                                    options.get('progress'))
+            preview = preview_centroid(intensity_data, step_size, options.get('maximum_scan_value', 4095),
+                                       options.get('progress'))
+            preview["analysis_method"] = method
+            return preview
         # 峰值版直接复用与原 MATLAB 函数相同的全帧 High 2G 预览。
         options.update(window_size=3, unwrap_method='exe')
-    if options.get('analysis_method') == 'sfv4':
-        raise ValueError('SF-V4 在正式重建中估计本轮共同复谱。')
-    if options.get('analysis_method') in ANTIVIB_MODES:
-        raise ValueError('Antivib 由实测光谱约束直接重建，无需计算公共K0；请开始分析。')
-    if options.get('analysis_method') == 'lg_jpr_v02':
-        from app.reconstruction.jpr_workflow import preview_jpr
-        if options.get('sample_positions_um') is not None:
-            message='LG-JPR v0.2使用输入的名义步长，不接受外部非均匀采样坐标。'
-            raise ValueError(message)
-        return preview_jpr(np.asarray(intensity_data),step_size,
-            options.get('maximum_scan_value',4095.),options.get('progress'))
-    if options.get('analysis_method') == 'lg':
-        from app.reconstruction.gfda_1_diagnostics import preview_spectrum as preview_gfda_1
-        from app.reconstruction.gfda_1_config import Gfda1Config
-        from app.reconstruction.lg_core.errors import LgError
-        if options.get('maximum_scan_value',4095.) != 4095.:
-            raise LgError('LG现有模型面向本系统Mono12强度，请使用Mono12图像输入。')
-        if options.get('gfda_calibration_path') is not None:
-            raise LgError('LG按本次数据估计修正，不接受外部GFDA校正文件。')
-        initial_options = {**options,'gfda_1_config':Gfda1Config(),'gfda_calibration_path':None}
-        result = preview_gfda_1(np.asarray(intensity_data),step_size,**initial_options)
-        result.update(analysis_method='lg',window_name='LG初始化（GFDA-1）')
-        return result
     if options.get('analysis_method') == 'gfda_1':
         from app.reconstruction.gfda_1_diagnostics import preview_spectrum as preview_gfda_1
         return preview_gfda_1(np.asarray(intensity_data),step_size,**options)
     """公共K0使用全部有效像素；抽样频谱仅为背景显示，不决定K0。"""
     if options.get("sample_positions_um") is not None:
         raise ValueError("公共K0当前要求均匀扫描步长。")
-    if options.get('analysis_method') in {'gfda-metro', 'modelfit', 'originmodelfit'}:
+    if options.get('analysis_method') == 'gfda-metro':
         from app.reconstruction.metro_workflows import preview_metro
         return preview_metro(np.asarray(intensity_data),step_size,
             options.get('maximum_scan_value',4095),options.get('metro_options'),options.get('progress'),

@@ -51,7 +51,6 @@ class AnalysisParams:
     high2g64_auto_band: bool = True
     metro_options: MetroOptions = MetroOptions()
     gfda_1_config: Gfda1Config = Gfda1Config()
-    antivib_spatial_stride: int = 32
 
 
 @dataclass(slots=True)
@@ -75,8 +74,6 @@ class AnalysisSession:
     ) -> dict[str, Path]:
         """把核心结果按约定键导出为制表符分隔文本。"""
         analysis_result = AnalysisResult.coerce(result)
-        from app.reconstruction.antivib_config import ANTIVIB_MODES
-        is_antivib = analysis_result.extras.get('analysis_method', self.params.analysis_method) in ANTIVIB_MODES
         supported_keys = (
             "h",
             "h_prime",
@@ -101,12 +98,9 @@ class AnalysisSession:
         }
         output_paths: dict[str, Path] = {}
         output_dir.mkdir(parents=True, exist_ok=True)
-        if is_antivib:
-            from app.reconstruction.antivib_export import export_metadata
-            export_metadata(analysis_result, self.params, output_dir)
         # 未指定导出键时，沿用受支持的结果集合。
         requested_keys = list(supported_keys) if selected_keys is None else list(selected_keys)
-        if (is_antivib or analysis_result.extras.get('analysis_method') in {'sfv4', *BRIDGE_MODES}) and selected_keys is None:
+        if analysis_result.extras.get('analysis_method') in BRIDGE_MODES and selected_keys is None:
             requested_keys = ['h_prime', 'scan_positions_raw_um', 'scan_positions_used_um',
                               'scan_step_used_um', 'scan_position_correction_um']
         exports = analysis_result.text_exports()

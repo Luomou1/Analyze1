@@ -4,9 +4,6 @@ from app.reconstruction.spectrum import phase_fit,prepare_signals
 
 
 def build_pixel_analysis(intensity_data,x,y,step_size,start_height=0.,maximum_scan_value=4095.,**options):
-    if options.get('analysis_method') == 'lg':
-        from app.reconstruction.lg_diagnostics import pixel_diagnostics
-        return pixel_diagnostics(np.asarray(intensity_data),x,y,options['gfda_result'])
     if options.get('analysis_method') == 'high2g-new':
         from app.reconstruction.high2g_new_diagnostics import pixel_high2g_new
         return pixel_high2g_new(np.asarray(intensity_data),x,y,step_size,start_height,maximum_scan_value,

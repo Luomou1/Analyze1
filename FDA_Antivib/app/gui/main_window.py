@@ -46,8 +46,7 @@ from PySide6.QtWidgets import (
 
 from app import APP_NAME, __version__
 from app.reconstruction.diagnostics import build_pixel_analysis
-from app.reconstruction.antivib_config import ANTIVIB_MODES, DEFAULT_SPATIAL_STRIDE
-from app.reconstruction.bridge_config import BRIDGE_MODES, CENTROID
+from app.reconstruction.bridge_config import BRIDGE_MODES, CENTROID_MODES, IMPROVED
 from app.gui.gfda_controls import GfdaControls
 from app.gui.gfda_1_controls import Gfda1Controls
 from app.gui.fda_controls import FdaControls
@@ -659,16 +658,9 @@ class MainWindow(QMainWindow):
         self.analysis_method.addItem("High2G-64", "high2g-64")
         self.analysis_method.addItem("GFDA", "gfda")
         self.analysis_method.addItem("gfda_1", "gfda_1")
-        self.analysis_method.addItem("LG", "lg")
-        self.analysis_method.addItem("LG-JPR v0.2", "lg_jpr_v02")
-        self.analysis_method.addItem("SF-V4", "sfv4")
         for mode, label in BRIDGE_MODES.items():
             self.analysis_method.addItem(label, mode)
-        for mode, label in ANTIVIB_MODES.items():
-            self.analysis_method.addItem(label, mode)
         self.analysis_method.addItem("GFDA-Metro", "gfda-metro")
-        self.analysis_method.addItem("ModelFit", "modelfit")
-        self.analysis_method.addItem("originmodelfit", "originmodelfit")
         self.analysis_method.addItem("普通FDA", "fda")
         self.analysis_method.currentIndexChanged.connect(self._update_analysis_mode_ui)
         self.analysis_method.currentIndexChanged.connect(self._mark_algorithm_configured)
@@ -775,8 +767,7 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "auto_k0_button") or not hasattr(self, "start_button"):
             return
         running = self._thread is not None and self._thread.isRunning()
-        internal_spectrum = self.analysis_method.currentData() in {'sfv4', *ANTIVIB_MODES}
-        auto_ready = (not running) and self._is_auto_k0_ready() and not internal_spectrum
+        auto_ready = not running and self._is_auto_k0_ready()
         analysis_ready = (not running) and self._is_analysis_ready()
         self.auto_k0_button.setEnabled(auto_ready)
         self.start_button.setEnabled(analysis_ready)
@@ -792,14 +783,10 @@ class MainWindow(QMainWindow):
             hint = "进入“算法配置”确认参数后，才启用公共 K0 和分析。"
         elif not self._is_analysis_ready():
             hint = "自动定 K0 或填写固定 K0 后，才启用正式分析。"
-        elif self.analysis_method.currentData() == 'sfv4':
-            hint = '使用本轮全部帧和原生像素'
-        elif self.analysis_method.currentData() == CENTROID:
-            hint = '原生重建，K0 填 0 自动计算。重建后可在“重心版诊断”查看三类图。'
+        elif self.analysis_method.currentData() in CENTROID_MODES:
+            hint = '原生重建，K0 填 0 自动计算。重建后可查看重心版诊断。'
         elif self.analysis_method.currentData() in BRIDGE_MODES:
             hint = '需要本机 MATLAB。K0 填 0 自动计算，也可输入正值（rad/μm）。'
-        elif self.analysis_method.currentData() in ANTIVIB_MODES:
-            hint = '前置条件已满足，确认空间采样间隔后直接开始分析。'
         else:
             hint = "前置条件已满足，可自动定 K0 或开始分析。"
         self.run_hint_label.setText(hint)
@@ -1127,8 +1114,7 @@ class MainWindow(QMainWindow):
     def _update_data_source_ui(self) -> None:
         """根据数据来源切换图像目录与 MAT 文件控件。"""
         is_mat_file = str(self.data_source.currentData()) == "mat_file"
-        sfv4 = hasattr(self, 'analysis_method') and self.analysis_method.currentData() == 'sfv4'
-        self.image_intensity_mode.setEnabled(not is_mat_file and not sfv4)
+        self.image_intensity_mode.setEnabled(not is_mat_file)
         self.folder_edit.setEnabled(not is_mat_file)
         self.folder_button.setEnabled(not is_mat_file)
         self.mat_edit.setEnabled(is_mat_file)
@@ -1185,7 +1171,7 @@ class MainWindow(QMainWindow):
         current_widget = self.tabs.currentWidget() if hasattr(self, "tabs") else None
         self.tabs.clear()
         display_method = self._result.extras.get('analysis_method') if self._result is not None else self.analysis_method.currentData()
-        single_height = display_method in {'sfv4', *BRIDGE_MODES, *ANTIVIB_MODES}
+        single_height = display_method in BRIDGE_MODES
         if not single_height:
             self.tabs.addTab(self._plot_tabs["h"], "初始高度")
         self.tabs.addTab(self._plot_tabs["h_prime"], "重建高度")
@@ -1195,14 +1181,13 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self._plot_tabs["h_prime_surface"], "重建三维")
         if not single_height:
             self.tabs.addTab(self._plot_tabs["comparison"], "对比图")
-        if not single_height or display_method in BRIDGE_MODES or self.analysis_method.currentData() in BRIDGE_MODES:
-            self.tabs.addTab(self._plot_tabs["k0"], "公共 K0 频谱")
-        if self._result is not None and display_method in {'gfda_1','sfv4', *BRIDGE_MODES}:
+        self.tabs.addTab(self._plot_tabs["k0"], "公共 K0 频谱")
+        if self._result is not None and display_method in {'gfda_1', *BRIDGE_MODES}:
             if self._scan_trajectory_tab is not None:
                 self.tabs.addTab(self._scan_trajectory_tab, '扫描路线对比')
             if display_method == 'gfda_1' and self._height_intensity_tab is not None:
                 self.tabs.addTab(self._height_intensity_tab, '高度—强度')
-            if display_method == CENTROID and self._bridge_diagnostics_tab is not None:
+            if display_method in CENTROID_MODES and self._bridge_diagnostics_tab is not None:
                 self.tabs.addTab(self._bridge_diagnostics_tab, '重心版诊断')
         if self._is_high2g_mode() and self._high2g_diagnostics_visible:
             self.tabs.addTab(self._plot_tabs["theta"], "相干相位")
@@ -1224,7 +1209,7 @@ class MainWindow(QMainWindow):
         if self._result is None:
             return
         method = self._result.extras.get('analysis_method')
-        if method not in {'gfda_1', 'sfv4', *BRIDGE_MODES}:
+        if method not in {'gfda_1', *BRIDGE_MODES}:
             if self._height_intensity_tab is not None:
                 self._height_intensity_tab.set_result(None, self._result)
             return
@@ -1237,12 +1222,6 @@ class MainWindow(QMainWindow):
             extra = self._result.extras
             self._scan_trajectory_tab.set_positions(extra['scan_positions_raw_um'],
                 extra['scan_positions_used_um'], extra['bridgev2_step_support'], method=method)
-            return
-        if method == 'sfv4':
-            extra = self._result.extras
-            support = extra['sfv4_support']
-            self._scan_trajectory_tab.set_positions(extra['scan_positions_raw_um'], extra['scan_positions_used_um'],
-                                                   support[:-1] & support[1:], method='sfv4')
             return
         self._scan_trajectory_tab.set_positions(
             np.asarray(self._result.extras['scan_positions_raw_um'], dtype=np.float64),
@@ -1279,37 +1258,20 @@ class MainWindow(QMainWindow):
         is_high2g64 = self.analysis_method.currentData() == 'high2g-64'
         is_high2g_new = self.analysis_method.currentData() == 'high2g-new'
         is_gfda1 = self.analysis_method.currentData() == 'gfda_1'
-        is_antivib = self.analysis_method.currentData() in ANTIVIB_MODES
-        is_sfv4 = self.analysis_method.currentData() == 'sfv4'
         is_bridge = self.analysis_method.currentData() in BRIDGE_MODES
-        is_source_model = self.analysis_method.currentData() in {'sfv4','lg','lg_jpr_v02'} or is_antivib
-        internal_spectrum = is_antivib or is_sfv4
-        if is_sfv4 and not hasattr(self, '_pre_sfv4_intensity'):
-            self._pre_sfv4_intensity = self.image_intensity_mode.currentData()
-            self.image_intensity_mode.setCurrentIndex(self.image_intensity_mode.findData('mono12_uint16'))
-        elif not is_sfv4 and hasattr(self, '_pre_sfv4_intensity'):
-            self.image_intensity_mode.setCurrentIndex(self.image_intensity_mode.findData(self._pre_sfv4_intensity))
-            del self._pre_sfv4_intensity
         self._update_data_source_ui()
-        self.antivib_controls.setVisible(is_antivib)
-        self.auto_k0_button.setVisible(not internal_spectrum)
-        self.fixed_k0.setVisible(not internal_spectrum)
-        self.k0_summary.setVisible(not internal_spectrum and (self._auto_k0_result is not None or
-            (self._result is not None and bool(np.isfinite(self._result.k0_value)))))
-        if hasattr(self, '_algorithm_form'):
-            k0_label = self._algorithm_form.labelForField(self.fixed_k0)
-            if k0_label is not None:
-                k0_label.setVisible(not internal_spectrum)
-        is_metro = self.analysis_method.currentData() in {'gfda-metro', 'modelfit', 'originmodelfit'}
-        uses_pixel_window = is_high2g64 or is_high2g_new or is_gfda1 or is_metro or is_source_model or is_bridge
+        self.k0_summary.setVisible(self._auto_k0_result is not None or
+                                   (self._result is not None and bool(np.isfinite(self._result.k0_value))))
+        is_metro = self.analysis_method.currentData() == 'gfda-metro'
+        uses_pixel_window = is_high2g64 or is_high2g_new or is_gfda1 or is_metro or is_bridge
         # Metro 内核自带拟合和频谱规则，隐藏不参与计算的旧参数及标签。
         for control in (self.window_size, self.analysis_window_name, self.analysis_zero_padding_mode,
                         self.fitting, self.unwrap):
-            control.setVisible(not (is_metro or is_source_model or is_bridge))
+            control.setVisible(not (is_metro or is_bridge))
             if hasattr(self, '_algorithm_form'):
                 label = self._algorithm_form.labelForField(control)
                 if label is not None:
-                    label.setVisible(not (is_metro or is_source_model or is_bridge))
+                    label.setVisible(not (is_metro or is_bridge))
         uses_strict_band = is_high2g_new or (is_high2g64 and self.high2g64_auto_band.isChecked())
         for name, label, data in (("fitting", "MetroPro 功率加权直线", "weighted"),
                                   ("analysis_window_name", "实际帧数原始矩形窗", "none"),
@@ -1330,17 +1292,17 @@ class MainWindow(QMainWindow):
             self.analysis_window_name.setItemText(0, 'Metro原始连续窗口')
             self.analysis_zero_padding_mode.setItemText(0, 'Metro N点FFT（不补零）')
         self.fixed_k0.blockSignals(True)
-        if (is_fda or is_metro or is_gfda1 or is_source_model) and not hasattr(self, '_fda_previous_k0'):
+        if (is_fda or is_metro or is_gfda1) and not hasattr(self, '_fda_previous_k0'):
             # 普通FDA只用自动K0；暂存其他工作流的手动设置，返回时完整恢复。
             self._fda_previous_k0 = (self.fixed_k0.value(), self._manual_common_k0)
             self._manual_common_k0 = False
             self.fixed_k0.setValue(0.)
-        elif not (is_fda or is_metro or is_gfda1 or is_source_model) and hasattr(self, '_fda_previous_k0'):
+        elif not (is_fda or is_metro or is_gfda1) and hasattr(self, '_fda_previous_k0'):
             value, manual = self._fda_previous_k0
             self.fixed_k0.setValue(value)
             self._manual_common_k0 = manual
             del self._fda_previous_k0
-        if not (is_fda or is_metro or is_gfda1 or is_source_model):
+        if not (is_fda or is_metro or is_gfda1):
             self._switch_bridge_k0()
         self.fixed_k0.blockSignals(False)
         self.unwrap.setEnabled(not (is_gfda or is_fda or is_high2g_new or is_metro))
@@ -1351,16 +1313,14 @@ class MainWindow(QMainWindow):
             self.unwrap.setCurrentIndex(self.unwrap.findData('exe'))
         self.unwrap.setToolTip('普通FDA按原厂主峰双向展开连续功率带。' if is_fda else
                                'GFDA 使用实际坐标频谱的连续相位展开。' if is_gfda else '')
-        self.fixed_k0.setEnabled(not (is_fda or is_metro or is_gfda1 or is_source_model))
-        self.fixed_k0.setToolTip('LG-JPR v0.2内部学习载频，不接受手动K0。' if self.analysis_method.currentData() == 'lg_jpr_v02' else 'LG使用GFDA-1自动建立初始尺度。' if is_source_model else '普通FDA自动平均有效像素峰频率。' if is_fda else '')
-        if is_antivib:
-            self.fixed_k0.setToolTip('Antivib通过完整实测光谱约束直接重建，无需公共K0。')
+        self.fixed_k0.setEnabled(not (is_fda or is_metro or is_gfda1))
+        self.fixed_k0.setToolTip('普通FDA自动平均有效像素峰频率。' if is_fda else '')
         if is_bridge:
-            rule = '功率谱主瓣重心' if self.analysis_method.currentData() == CENTROID else 'High 2G 插值峰均值'
+            rule = '功率谱主瓣重心' if self.analysis_method.currentData() in CENTROID_MODES else 'High 2G 插值峰均值'
             self.fixed_k0.setToolTip(f'填 0 按全帧{rule}自动计算，也可输入光学 K0（rad/μm）。')
-        self.step_size.setToolTip('预期每帧的扫描位移，用于建立长度尺度，再估计扫描修正。' if is_gfda or is_source_model else '')
+        self.step_size.setToolTip('相邻帧的名义扫描位移。' if is_gfda or is_bridge else '')
         if hasattr(self, 'step_size_label'):
-            self.step_size_label.setText('名义扫描步长（μm）' if is_gfda or is_source_model else '步长（μm）')
+            self.step_size_label.setText('名义扫描步长（μm）' if is_gfda or is_bridge else '步长（μm）')
         if hasattr(self, 'gfda_controls'):
             self.gfda_controls.set_internal_calibration(is_gfda1)
             self.gfda_controls.setVisible(is_gfda)
@@ -1369,7 +1329,6 @@ class MainWindow(QMainWindow):
             self.fda_controls.setVisible(is_fda)
             self.fda_controls.setEnabled(is_fda)
         self.high2g_new_controls.setVisible(is_high2g_new)
-        self.metro_controls.set_mode(str(self.analysis_method.currentData()))
         self.metro_controls.setVisible(is_metro)
         self.high2g64_auto_band.setVisible(is_high2g64)
         for control in (self.expand_active_range_checkbox, self.active_range_left_expansion_frames,
@@ -1444,20 +1403,6 @@ class MainWindow(QMainWindow):
         self._refresh_step_states()
 
     def _add_high2g_controls(self, layout: QVBoxLayout) -> None:
-        self.antivib_controls = QWidget(self)
-        antivib_form = QFormLayout(self.antivib_controls)
-        antivib_title = QLabel('Antivib 空间网格')
-        antivib_title.setObjectName('SectionTitle')
-        antivib_form.addRow(antivib_title)
-        self.antivib_spatial_stride = QSpinBox(self)
-        self.antivib_spatial_stride.setRange(1, 256)
-        self.antivib_spatial_stride.setValue(DEFAULT_SPATIAL_STRIDE)
-        antivib_form.addRow('空间采样间隔（像素）', self.antivib_spatial_stride)
-        note = QLabel('默认间隔32沿用已验证网格；1表示全像素。保留全部时间帧，结果按采样网格输出，不插值回填。超过工作预算时会提示调整间隔。无需计算公共K0。')
-        note.setWordWrap(True)
-        antivib_form.addRow(note)
-        self.antivib_spatial_stride.valueChanged.connect(self._high2g_config_changed)
-        layout.addWidget(self.antivib_controls)
         self.gfda_1_controls = Gfda1Controls(self)
         self.gfda_1_controls.set_step(float(self.step_size.value()))
         self.gfda_1_controls.changed.connect(self._high2g_config_changed)
@@ -1499,20 +1444,14 @@ class MainWindow(QMainWindow):
                      f"观测支持  {np.count_nonzero(extra['bridgev2_support'])} / {extra['frame_count']} 帧",
                      f"有效高度  {np.isfinite(result.h_prime).sum():,} / {result.h_prime.size:,} 像素",
                      f"饱和像素  {extra['bridgev2_saturated']:,}"]
-            if extra['bridgev2_bridged']:
+            if extra['analysis_method'] == IMPROVED:
+                removed = extra['bridgev2_fit']['isolatedFrames']
+                if len(removed):
+                    lines.append('保留初始化间隔的孤立帧  ' + '、'.join(map(str, removed+1)))
+                if extra['bridgev2_bridged']:
+                    lines.append('暗区与交界处沿用初始化帧间隔，暗区位移无独立观测。')
+            elif extra['bridgev2_bridged']:
                 lines.append('条纹分段，跨暗区高度依赖名义步长。')
-            self._diagnostic_summary.setPlainText('\n'.join(lines))
-            return
-        if result.extras.get('analysis_method') == 'sfv4':
-            info = result.extras['sfv4_calibration']
-            selection = info['selection']
-            model = {'velocity':'区间速度','spectral_spatial':'空间相移'}[selection['model']]
-            lines = ['SF-V4', f"完整扫描  {result.extras['frame_count']} 帧",
-                     f'有效高度  {info["finite_pixels"]:,} / {result.h_prime.size:,} 像素',
-                     f'扫描轨迹  {model}']
-            if 'deviance' in selection:
-                v, s = selection['deviance']
-                lines.append(f'留帧计数偏差  区间速度 {v:.6f}  ·  空间相移 {s:.6f}')
             self._diagnostic_summary.setPlainText('\n'.join(lines))
             return
         delta = np.asarray(result.h, dtype=np.float32) - np.asarray(result.h_prime, dtype=np.float32)
@@ -1555,7 +1494,7 @@ class MainWindow(QMainWindow):
             if key in result.extras
         ]
         analysis_method = str(result.extras.get("analysis_method", "unknown"))
-        result_label = {**{mode:f"{name}高度" for mode,name in ANTIVIB_MODES.items()}, "normal":"Normal斜率高度", "high":"High精细高度", "high1g":"High1G级次校正高度", "high2g":"High 2G连接高度", "high2g-new":"high2g-new连接高度", "high2g-64":"High2G-64连接高度", "gfda":"GFDA抗振高度", "gfda_1":"GFDA-1抗振高度", "lg":"LG共享互谱高度", "lg_jpr_v02":"LG-JPR v0.2高度", "fda":"普通FDA级次校正高度"}.get(analysis_method,analysis_method)
+        result_label = {"normal":"Normal斜率高度", "high":"High精细高度", "high1g":"High1G级次校正高度", "high2g":"High 2G连接高度", "high2g-new":"high2g-new连接高度", "high2g-64":"High2G-64连接高度", "gfda":"GFDA抗振高度", "gfda_1":"GFDA-1抗振高度", "gfda-metro":"GFDA-Metro抗振高度", "fda":"普通FDA级次校正高度"}.get(analysis_method,analysis_method)
         lines = [
             f"结果模型: h（{result.extras.get('height_role', '斜率高度')}） / h_prime（{result_label}） / phi0（{result.extras.get('phase_role', 'k0处相位')}）",
             f"工作流: {analysis_method}",
@@ -1574,15 +1513,6 @@ class MainWindow(QMainWindow):
             lines.extend([f"GFDA：已执行，扫描参考 K0={result.extras['gfda_scan_k0']:.6f}",
                           f"观测步进：{np.count_nonzero(confidence)}/{len(confidence)}；包络外尾部为名义延拓",
                           "使用恢复扫描坐标；干涉帧强度未重采样"])
-        if analysis_method in ANTIVIB_MODES:
-            lines.extend([f"算法：{result.extras.get('antivib_name', ANTIVIB_MODES[analysis_method])}；内部版本：{result.extras.get('antivib_version', '-')}",
-                f"后端：{result.extras.get('antivib_backend', '-')}",
-                f"空间采样间隔：{result.extras.get('antivib_spatial_stride', 1)}；原始尺寸：{result.extras.get('antivib_source_shape', '-')}；输出为采样网格",
-                '保留全部时间帧；轨迹为模型估计；无需公共K0；无独立粗高度和像素相位输出'])
-        if analysis_method == 'lg':
-            decisions = result.extras['lg_decisions']
-            lines.extend([f"LG共享谱审核：{decisions['spectrum_accepted']}；额外运动审核：{decisions['motion_accepted']}",
-                          '最终高度按全部原始像素独立恢复；phi0为GFDA-1初始化相位'])
         if analysis_method == 'gfda_1':
             lines.extend([f"初始前端：{result.extras['gfda_1_frontend']}",
                           f"非均匀频谱范围：{result.extras['gfda_1_spectrum_mode']}；N={result.extras['gfda_1_fft_length']}",
@@ -1633,9 +1563,8 @@ class MainWindow(QMainWindow):
             self.fda_controls.config() if self.analysis_method.currentData() == 'fda' else None,
             self.high2g_new_controls.config() if self.analysis_method.currentData() == 'high2g-new' else None,
             self.high2g64_auto_band.isChecked() if self.analysis_method.currentData() == 'high2g-64' else None,
-            self.metro_controls.options() if self.analysis_method.currentData() in {'gfda-metro', 'modelfit', 'originmodelfit'} else None,
+            self.metro_controls.options() if self.analysis_method.currentData() == 'gfda-metro' else None,
             self.gfda_1_controls.config() if self.analysis_method.currentData() == 'gfda_1' else None,
-            self.antivib_spatial_stride.value() if self.analysis_method.currentData() in ANTIVIB_MODES else None,
         )
 
     def _extract_active_range_pair(self, payload: object) -> tuple[int, int] | None:
@@ -1653,7 +1582,7 @@ class MainWindow(QMainWindow):
 
     def _cached_active_range_for_current_source(self) -> tuple[int, int] | None:
         """若公共 K0 缓存仍匹配当前数据源，则返回已确认的有效帧范围。"""
-        if self.analysis_method.currentData() in {'sfv4', *BRIDGE_MODES, 'high2g-64', 'high2g-new', 'gfda_1', 'lg', 'lg_jpr_v02', *ANTIVIB_MODES, 'gfda-metro', 'modelfit', 'originmodelfit'}:
+        if self.analysis_method.currentData() in {*BRIDGE_MODES, 'high2g-64', 'high2g-new', 'gfda_1', 'gfda-metro'}:
             return None
         if not isinstance(self._auto_k0_result, dict):
             return None
@@ -1712,7 +1641,7 @@ class MainWindow(QMainWindow):
             folder = Path(folder_text)
         workflow = str(self.analysis_method.currentData())
         fixed_k0_value = float(self.fixed_k0.value())
-        fixed_k0 = fixed_k0_value if workflow not in {'sfv4', 'fda', 'gfda_1', 'lg', 'lg_jpr_v02', *ANTIVIB_MODES, 'gfda-metro', 'modelfit', 'originmodelfit'} and self._manual_common_k0 and fixed_k0_value > 0.0 else None
+        fixed_k0 = fixed_k0_value if workflow not in {'fda', 'gfda_1', 'gfda-metro'} and self._manual_common_k0 and fixed_k0_value > 0.0 else None
         
         sampling_mode = str(self.sampling_mode.currentData())
         scan_log_path = None
@@ -1733,10 +1662,9 @@ class MainWindow(QMainWindow):
             window_alpha=0.5,
             zero_padding_mode=str(self.analysis_zero_padding_mode.currentData()),
             data_source=data_source,
-            image_intensity_mode=str(self.image_intensity_mode.currentData()) if data_source == "image_folder" else ("mono12_uint16" if workflow in {'sfv4', *BRIDGE_MODES, *ANTIVIB_MODES} else "legacy_8bit"),
+            image_intensity_mode=str(self.image_intensity_mode.currentData()) if data_source == "image_folder" else ("mono12_uint16" if workflow in BRIDGE_MODES else "legacy_8bit"),
             mat_path=mat_path,
             analysis_method=workflow,
-            antivib_spatial_stride=int(self.antivib_spatial_stride.value()),
             gfda_calibration_path=self.gfda_controls.calibration_path if workflow in {'gfda', 'gfda-metro'} else None,
             fda_config=self.fda_controls.config(),
             high2g_new_config=self.high2g_new_controls.config(),
@@ -1747,7 +1675,7 @@ class MainWindow(QMainWindow):
             scan_log_path=scan_log_path,
             sample_positions_um=None,
             active_range=self._cached_active_range_for_current_source(),
-            expand_active_range=workflow not in {'sfv4', *BRIDGE_MODES, 'high2g-64', 'high2g-new', 'gfda_1', 'lg', 'lg_jpr_v02', *ANTIVIB_MODES, 'gfda-metro', 'modelfit', 'originmodelfit'} and bool(self.expand_active_range_checkbox.isChecked()),
+            expand_active_range=workflow not in {*BRIDGE_MODES, 'high2g-64', 'high2g-new', 'gfda_1', 'gfda-metro'} and bool(self.expand_active_range_checkbox.isChecked()),
             active_range_left_expansion_frames=int(self.active_range_left_expansion_frames.value()),
             active_range_right_expansion_frames=int(self.active_range_right_expansion_frames.value()),
         )
@@ -1794,7 +1722,6 @@ class MainWindow(QMainWindow):
         self._analysis_cube = None
         self._analysis_full_cube = None
         self.gfda_controls.set_result({})
-        self.metro_controls.set_result(None)
         self._analysis_params = params
         self.export_text_button.setEnabled(False)
         self.export_figures_button.setEnabled(False)
@@ -1859,7 +1786,7 @@ class MainWindow(QMainWindow):
                 return
             scan_log_path = Path(scan_log_text)
 
-        # 两种 BridgeV2 都使用全部有效像素，候选比例不会参与计算。
+        # BridgeV2 使用全部有效像素，候选比例不会参与计算。
         if workflow in BRIDGE_MODES:
             candidate_ratio = 1.0
         else:
@@ -1888,7 +1815,7 @@ class MainWindow(QMainWindow):
             active_range_left_expansion_frames=int(self.active_range_left_expansion_frames.value()),
             active_range_right_expansion_frames=int(self.active_range_right_expansion_frames.value()),
             data_source=data_source,
-            image_intensity_mode=str(self.image_intensity_mode.currentData()) if data_source == "image_folder" else ("mono12_uint16" if workflow in {*BRIDGE_MODES, *ANTIVIB_MODES} else "legacy_8bit"),
+            image_intensity_mode=str(self.image_intensity_mode.currentData()) if data_source == "image_folder" else ("mono12_uint16" if workflow in BRIDGE_MODES else "legacy_8bit"),
             mat_path=mat_path,
             sampling_mode=sampling_mode,
             scan_log_path=scan_log_path,
@@ -2089,13 +2016,8 @@ class MainWindow(QMainWindow):
             if canvas is not None and hasattr(canvas, "shutdown"):
                 canvas.shutdown()
         self.gfda_controls.close_diagnostics()
-        self.metro_controls.close_diagnostics()
-        if getattr(self, "_model_pixel_window", None) is not None:
-            self._model_pixel_window.close()
-        if getattr(self, "_jpr_pixel_window", None) is not None:
-            self._jpr_pixel_window.close()
-        if getattr(self, "_antivib_pixel_window", None) is not None:
-            self._antivib_pixel_window.close()
+        if getattr(self, "_bridge_pixel_window", None) is not None:
+            self._bridge_pixel_window.close()
         for page_name in MainWindow._analysis_pages:
             page = vars(self).get(page_name)
             if page is not None and hasattr(page, "shutdown"):
@@ -2180,9 +2102,8 @@ class MainWindow(QMainWindow):
         self._result = analysis_result
         self.readout_group.show()
         self.analysis_mode_label.setVisible(analysis_result.extras.get('analysis_method') == self.analysis_method.currentData())
-        self.k0_summary.setVisible(bool(np.isfinite(analysis_result.k0_value)) and self.analysis_method.currentData() not in {'sfv4', *ANTIVIB_MODES})
+        self.k0_summary.setVisible(bool(np.isfinite(analysis_result.k0_value)))
         self.gfda_controls.set_result(analysis_result.to_mapping())
-        self.metro_controls.set_result(analysis_result)
         if np.isfinite(analysis_result.k0_value):
             self._show_automatic_common_k0(analysis_result.k0_value)
             self.auto_k0_value_label.setText(f"{analysis_result.k0_value:.6f}")
@@ -2195,9 +2116,7 @@ class MainWindow(QMainWindow):
         self.export_text_button.setEnabled(True)
         self.export_figures_button.setEnabled(True)
         result_method = self._result_method_label(analysis_result)
-        grid_note = (f"；空间间隔{analysis_result.extras.get('antivib_spatial_stride',1)}，采样网格"
-                     if analysis_result.extras.get('analysis_method') in ANTIVIB_MODES else '')
-        self.h_prime_canvas.draw_map(analysis_result.h_prime, f"重建高度 · {result_method}{grid_note}")
+        self.h_prime_canvas.draw_map(analysis_result.h_prime, f"重建高度 · {result_method}")
         bridge = analysis_result.extras.get('analysis_method') in BRIDGE_MODES
         if bridge:
             self.k0_canvas.draw_spectrum(analysis_result.extras['bridgev2_k_axis'],
@@ -2213,21 +2132,16 @@ class MainWindow(QMainWindow):
                 if params is not None:
                     label = self._origin_sample_name(params) or label
                 self._bridge_diagnostics_tab.set_result(analysis_result, label)
-        elif analysis_result.extras.get('analysis_method') != 'sfv4':
+        else:
             self.h_canvas.draw_map(analysis_result.h, str(analysis_result.extras.get("height_role", "Height")))
             self.phi0_canvas.draw_map(self._convert_map_for_display("phi0", analysis_result.phi0),
-            "无独立像素相位输出" if analysis_result.extras.get('analysis_method') in {'lg_jpr_v02', *ANTIVIB_MODES} else
-            "LG初始化相位 (cycles)" if analysis_result.extras.get('analysis_method') == 'lg' else
-            "模型拟合相位 (cycles)" if analysis_result.extras.get("model_applied") else "Phase Profile (cycles)")
+                                      "Phase Profile (cycles)")
         self._high2g_diagnostics_visible = False
         self.high2g_diagnostics_button.setText("显示额外诊断图")
         self._refresh_result_tabs()
-        if analysis_result.extras.get('analysis_method') in {'sfv4', *ANTIVIB_MODES}:
-            self.tabs.setCurrentWidget(self._plot_tabs['h_prime'])
-            self.auto_k0_value_label.setText('无需公共K0')
         if bridge:
             self.tabs.setCurrentWidget(self._plot_tabs['h_prime'])
-        self._pending_surface_tabs = ({"h_prime_surface"} if bridge or analysis_result.extras.get("analysis_method") == "sfv4"
+        self._pending_surface_tabs = ({"h_prime_surface"} if bridge
                                       else {"surface", "h_prime_surface", "comparison"})
         self._render_pending_surface_tab(self.tabs.currentIndex())
         self._update_diagnostic_summary(analysis_result)
@@ -2277,11 +2191,10 @@ class MainWindow(QMainWindow):
         self.auto_k0_window_label.setText(str(result["window_name"]))
         self.auto_k0_pad_label.setText(str(result.get("zero_padding_mode", "-")))
         self.auto_k0_candidates_label.setText(str(int(result["candidate_count"])))
-        spectrum_title = ('LG-JPR v0.2初始化载频（联合拟合前）'
-            if result.get('analysis_method') == 'lg_jpr_v02' else "公共 K0（有效像素插值峰均值）")
+        spectrum_title = "公共 K0（有效像素插值峰均值）"
         if result.get('analysis_method') in BRIDGE_MODES:
             mode = result['analysis_method']
-            rule = '功率谱主瓣重心' if mode == CENTROID else '有效像素插值峰均值'
+            rule = '功率谱主瓣重心' if mode in CENTROID_MODES else '有效像素插值峰均值'
             spectrum_title = f'{BRIDGE_MODES[mode]} · {rule}'
         self.k0_canvas.draw_spectrum(result["k_axis"], result["spectrum"], int(result["peak_index"]), spectrum_title, k0_value=float(result["k0_value"]))
         self.result_content_stack.setCurrentWidget(self.tabs)
@@ -2318,31 +2231,13 @@ class MainWindow(QMainWindow):
         x = max(0, min(x, self._analysis_cube.shape[1] - 1))
         y = max(0, min(y, self._analysis_cube.shape[0] - 1))
 
-        if self._result is not None and self._result.extras.get('analysis_method') in {'sfv4', *BRIDGE_MODES, *ANTIVIB_MODES}:
-            from app.gui.antivib_diagnostics import AntivibPixelWindow
-            if getattr(self, '_antivib_pixel_window', None) is None:
-                self._antivib_pixel_window = AntivibPixelWindow(self)
-                self._antivib_pixel_window.coordinates_changed.connect(self._handle_pixel_coordinates)
-            self._antivib_pixel_window.update_model(self._analysis_cube,self._result,x,y,layer)
-            self._present_aux_window(self._antivib_pixel_window)
-            return
-
-        if self._result is not None and self._result.extras.get('analysis_method') == 'lg_jpr_v02':
-            from app.gui.jpr_diagnostics import JprPixelWindow
-            if getattr(self, '_jpr_pixel_window', None) is None:
-                self._jpr_pixel_window = JprPixelWindow(self)
-                self._jpr_pixel_window.coordinates_changed.connect(self._handle_pixel_coordinates)
-            self._jpr_pixel_window.update_model(self._analysis_cube,self._result,x,y,layer)
-            self._present_aux_window(self._jpr_pixel_window)
-            return
-
-        if self._result is not None and self._result.extras.get('model_applied'):
-            if getattr(self, '_model_pixel_window', None) is None:
-                from app.gui.model_diagnostics import ModelPixelWindow
-                self._model_pixel_window = ModelPixelWindow(self)
-                self._model_pixel_window.coordinates_changed.connect(self._handle_pixel_coordinates)
-            self._model_pixel_window.update_model(self._analysis_cube, self._result, x, y, layer)
-            self._present_aux_window(self._model_pixel_window)
+        if self._result is not None and self._result.extras.get('analysis_method') in BRIDGE_MODES:
+            from app.gui.bridge_pixel import BridgePixelWindow
+            if getattr(self, '_bridge_pixel_window', None) is None:
+                self._bridge_pixel_window = BridgePixelWindow(self)
+                self._bridge_pixel_window.coordinates_changed.connect(self._handle_pixel_coordinates)
+            self._bridge_pixel_window.update_model(self._analysis_cube,self._result,x,y,layer)
+            self._present_aux_window(self._bridge_pixel_window)
             return
 
         global_k0_value = None
@@ -2534,20 +2429,12 @@ class MainWindow(QMainWindow):
             ("h_prime", "h_prime 数据"),
             ("phi0", "phi0 数据"),
         ]
-        if self._result.extras.get('analysis_method') in {'sfv4', *BRIDGE_MODES}:
+        if self._result.extras.get('analysis_method') in BRIDGE_MODES:
             options = [('h_prime', self._result_method_label(self._result) + ' 原生高度（nm）'),
                        ('scan_positions_raw_um', '名义扫描坐标（μm）'),
                        ('scan_positions_used_um', '估计扫描坐标（μm）'),
                        ('scan_step_used_um', '估计步长（μm）'),
                        ('scan_position_correction_um', '扫描坐标修正（μm）')]
-        elif self._result.extras.get('analysis_method') in ANTIVIB_MODES:
-            options = [
-                ('h_prime', 'Antivib 最终高度（nm，采样网格）'),
-                ('scan_positions_raw_um', '名义扫描坐标（μm）'),
-                ('scan_positions_used_um', 'Antivib 恢复坐标（μm）'),
-                ('scan_step_used_um', 'Antivib 恢复步长（μm）'),
-                ('scan_position_correction_um', '扫描坐标修正（μm）'),
-            ]
         if self._result.extras.get('gfda_applied'):
             options.extend([
                 ('scan_positions_raw_um', '名义扫描坐标（μm）'),
@@ -2556,14 +2443,6 @@ class MainWindow(QMainWindow):
                 ('scan_step_used_um', 'GFDA 使用步进（μm）'),
                 ('scan_step_confidence', '扫描步进置信度'),
                 ('scan_phase_estimated_rad', '扫描相位步进（rad）'),
-                ('scan_position_correction_um', '扫描坐标修正（μm）'),
-            ])
-        if self._result.extras.get('model_applied'):
-            options.extend([
-                ('scan_positions_raw_um', '名义扫描坐标（μm）'),
-                ('scan_positions_used_um', '模型使用坐标（μm）'),
-                ('scan_step_used_um', '模型使用步进（μm）'),
-                ('scan_step_confidence', '模型帧置信量（M项）'),
                 ('scan_position_correction_um', '扫描坐标修正（μm）'),
             ])
         dialog = ExportSelectionDialog(
@@ -2611,15 +2490,12 @@ class MainWindow(QMainWindow):
             ("h_prime_3d", "h_prime 三维图"),
             ("phi0_2d", "phi0 二维图"),
         ]
-        if self._result.extras.get('analysis_method') in {'sfv4', *BRIDGE_MODES}:
+        if self._result.extras.get('analysis_method') in BRIDGE_MODES:
             label = self._result_method_label(self._result)
             figure_options = [('h_prime_2d', label + ' 二维高度图'), ('h_prime_3d', label + ' 三维高度图')]
             if self._result.extras.get('bridgev2_backend') == 'python':
                 from app.plotting.bridge_diagnostics import FIGURE_LABELS
                 figure_options.extend(FIGURE_LABELS.items())
-        elif self._result.extras.get('analysis_method') in ANTIVIB_MODES:
-            figure_options = [('h_prime_2d', 'Antivib 最终高度二维图'),
-                              ('h_prime_3d', 'Antivib 最终高度三维图')]
         dialog = ExportSelectionDialog(
             "选择导出图片",
             figure_options,

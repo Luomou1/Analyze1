@@ -1,4 +1,4 @@
-"""Antivib 正式结果的原始计数及恢复轨迹；不再运行其他像素算法。"""
+"""查看所选像素的干涉信号和同一次重建的扫描轨迹。"""
 import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QSpinBox, QVBoxLayou
 from app.reconstruction.bridge_config import BRIDGE_MODES
 
 
-class AntivibPixelWindow(QDialog):
+class BridgePixelWindow(QDialog):
     coordinates_changed = Signal(str, int, int)
 
     def __init__(self, parent=None):
@@ -19,7 +19,7 @@ class AntivibPixelWindow(QDialog):
         row = QHBoxLayout()
         self.x_spin, self.y_spin = QSpinBox(), QSpinBox()
         self.layer = 'h_prime'
-        for label, spin in (('网格 x', self.x_spin), ('网格 y', self.y_spin)):
+        for label, spin in (('像素 x', self.x_spin), ('像素 y', self.y_spin)):
             row.addWidget(QLabel(label)); row.addWidget(spin)
             spin.valueChanged.connect(self._coordinates_changed)
         row.addStretch()
@@ -40,33 +40,29 @@ class AntivibPixelWindow(QDialog):
         for spin, value, limit in ((self.x_spin,x,cube.shape[1]), (self.y_spin,y,cube.shape[0])):
             spin.blockSignals(True); spin.setRange(0,limit-1); spin.setValue(value); spin.blockSignals(False)
         details = result.extras
-        is_sfv4 = details.get('analysis_method') == 'sfv4'
-        is_bridge = details.get('analysis_method') in BRIDGE_MODES
-        if is_bridge:
-            name = BRIDGE_MODES[details['analysis_method']]
-        else:
-            name = 'SF-V4' if is_sfv4 else details['antivib_name']
+        name = BRIDGE_MODES[details['analysis_method']]
         self.setWindowTitle(f'{name} · 单像素与扫描轨迹')
         for ax in (self.raw_axes, self.motion_axes, self.step_axes):
             ax.clear()
         frames = np.arange(1, cube.shape[-1] + 1)
-        self.raw_axes.plot(frames, cube[y,x], label='原始计数')
-        self.raw_axes.set(xlabel='帧号', ylabel='强度（计数）')
+        self.raw_axes.plot(frames, cube[y, x], label='Intensity')
+        self.raw_axes.set(xlabel='Frame number', ylabel='Intensity (counts)')
         self.raw_axes.legend()
-        self.motion_axes.plot(frames, details['scan_positions_raw_um'], label='名义扫描位置')
-        self.motion_axes.plot(frames, details['scan_positions_used_um'], label='恢复扫描位置')
-        self.motion_axes.set(xlabel='帧号', ylabel='位置 / μm')
+        self.motion_axes.plot(frames, details['scan_positions_raw_um'], label='Nominal')
+        self.motion_axes.plot(frames, details['scan_positions_used_um'], label='Estimated')
+        self.motion_axes.set(xlabel='Frame number', ylabel='Position (μm)')
         self.motion_axes.legend()
-        self.step_axes.plot(frames[1:], details['scan_step_used_um'], label='恢复步长')
-        step_key = 'nominal_step_um' if is_sfv4 or is_bridge else 'antivib_nominal_step_um'
-        self.step_axes.axhline(details[step_key], color='gray', linestyle='--', label='名义步长')
-        self.step_axes.set(xlabel='帧号（步长对应后一帧）', ylabel='步长 / μm')
+        steps = details['scan_step_used_um']
+        self.step_axes.plot(frames[1:], steps, label='Estimated')
+        if "bridgev2_model_positions_um" in details:
+            from app.plotting.bridge_panels import predicted_steps
+
+            model = np.diff(details["bridgev2_model_positions_um"])
+            for curve in predicted_steps(frames[1:], steps, model):
+                self.step_axes.plot(curve.x, curve.y, linestyle="--", label="Predicted")
+        self.step_axes.axhline(details["nominal_step_um"], color="gray", linestyle="--", label="Nominal")
+        self.step_axes.set(xlabel='Frame number (later frame)', ylabel='Step size (μm)')
         self.step_axes.legend()
-        stride = int(details.get('antivib_spatial_stride',1))
-        height = result.h_prime[y,x]
-        self.header_label.setText(f'{name} · 网格({x}, {y}) / 原图({x*stride}, {y*stride}) · '
-            f'高度={height:.3f} nm · 完整{cube.shape[-1]}帧 · 空间采样间隔={stride}；'
-            '轨迹为模型估计，无独立粗高度及像素相位输出。')
-        if is_sfv4 or is_bridge:
-            self.header_label.setText(f'{name}  ·  像素 ({x}, {y})  ·  高度 {height:.3f} nm  ·  {cube.shape[-1]} 帧')
+        height = result.h_prime[y, x]
+        self.header_label.setText(f'{name}  ·  像素 ({x}, {y})  ·  高度 {height:.3f} nm  ·  {cube.shape[-1]} 帧')
         self.canvas.draw_idle()
