@@ -45,6 +45,8 @@ def panel_status(result, kind):
         return "位置标准差以各连续条纹段的信息最强帧为基准。数值表示当前解附近的不确定度，缺测处断开。"
     check = data["bridgev2_fit"].get("orderCheck")
     if kind == ORDER:
+        if data["bridgev2_fit"].get("gapConstraints"):
+            return "跨暗区按名义尺度约束加权累计位移，虚线表示调整后的预测步长。"
         if "freeIntervals" in data["bridgev2_fit"]:
             return "仅更新连续有效区域内可辨识的间隔。虚线保留初始化步长。"
         if not check:

@@ -46,7 +46,7 @@ from PySide6.QtWidgets import (
 
 from app import APP_NAME, __version__
 from app.reconstruction.diagnostics import build_pixel_analysis
-from app.reconstruction.bridge_config import BRIDGE_MODES, CENTROID_MODES, IMPROVED
+from app.reconstruction.bridge_config import BRIDGE_MODES, CENTROID_MODES, CONSTRAINED, INTERVAL_MODES, gap_summary
 from app.gui.gfda_controls import GfdaControls
 from app.gui.gfda_1_controls import Gfda1Controls
 from app.gui.fda_controls import FdaControls
@@ -783,6 +783,8 @@ class MainWindow(QMainWindow):
             hint = "进入“算法配置”确认参数后，才启用公共 K0 和分析。"
         elif not self._is_analysis_ready():
             hint = "自动定 K0 或填写固定 K0 后，才启用正式分析。"
+        elif self.analysis_method.currentData() == CONSTRAINED:
+            hint = '仅在分离条纹段之间启用严格间隔约束。请核对名义步长。K0 填 0 自动计算。'
         elif self.analysis_method.currentData() in CENTROID_MODES:
             hint = '原生重建，K0 填 0 自动计算。重建后可查看重心版诊断。'
         elif self.analysis_method.currentData() in BRIDGE_MODES:
@@ -1444,11 +1446,12 @@ class MainWindow(QMainWindow):
                      f"观测支持  {np.count_nonzero(extra['bridgev2_support'])} / {extra['frame_count']} 帧",
                      f"有效高度  {np.isfinite(result.h_prime).sum():,} / {result.h_prime.size:,} 像素",
                      f"饱和像素  {extra['bridgev2_saturated']:,}"]
-            if extra['analysis_method'] == IMPROVED:
+            if extra['analysis_method'] in INTERVAL_MODES:
                 removed = extra['bridgev2_fit']['isolatedFrames']
                 if len(removed):
                     lines.append('保留初始化间隔的孤立帧  ' + '、'.join(map(str, removed+1)))
-                if extra['bridgev2_bridged']:
+                lines.extend(gap_summary(extra['bridgev2_fit']))
+                if extra['bridgev2_bridged'] and not extra['bridgev2_fit'].get('gapConstraints'):
                     lines.append('暗区与交界处沿用初始化帧间隔，暗区位移无独立观测。')
             elif extra['bridgev2_bridged']:
                 lines.append('条纹分段，跨暗区高度依赖名义步长。')

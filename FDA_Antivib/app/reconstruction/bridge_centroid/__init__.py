@@ -4,7 +4,8 @@ import numpy as np
 from scipy.interpolate import CubicSpline, interp1d
 from threadpoolctl import threadpool_limits
 
-from ..bridge_config import CENTROID, IMPROVED
+from ..bridge_config import CENTROID, CONSTRAINED, INTERVAL_MODES
+from .gap import GapConstraints
 from .clock import optical_clock
 from .intervals import continuous_support, fit_intervals, interval_clock
 from .islands import bridge_clock, detect_islands
@@ -101,7 +102,8 @@ def extend_ends(initial, fitted, observed):
     return extended
 
 
-def _run(cube, step, k0, limit, k0_source, valid_pixels, progress, improved):
+def _run(cube, step, k0, limit, k0_source, valid_pixels, progress, mode):
+    improved = mode in INTERVAL_MODES
     n = cube.shape[-1]
     center = 2 * k0
     wavelength, fringe = 2 * TAU / center, TAU / center
@@ -163,8 +165,15 @@ def _run(cube, step, k0, limit, k0_source, valid_pixels, progress, improved):
     fit_refs = ref.subset(slice(None), active)
     if improved:
         cores = bridge.cores if bridge is not None else [active]
+        # 单个条纹包（包括首尾孤立噪声帧）完全复用改进版，不凭标称阶高分流。
+        gaps = None
+        if mode == CONSTRAINED and any(b[0] > a[-1]+1 for a, b in zip(cores, cores[1:])):
+            gaps = GapConstraints(clock.intervals, cores, step)
+            height = gaps.seed_heights(height, groups, cores)
         z, height, spectrum, fit, observed, edges, sd, step_sd, anchor = fit_intervals(
-            fit_refs, clock.intervals, height, q, spectrum, gauge, dynamic, active, cores)
+            fit_refs, clock.intervals, height, q, spectrum, gauge, dynamic, active, cores, gaps=gaps)
+        if mode == CONSTRAINED and gaps is None:
+            fit["gapConstraints"] = []
         fit["isolatedFrames"] = np.flatnonzero(init_mask & ~keep)
     else:
         z_fitted, height, spectrum, fit, information = joint_fit(
@@ -219,7 +228,7 @@ def _run(cube, step, k0, limit, k0_source, valid_pixels, progress, improved):
     errors = reference_errors(fit_refs.raw, z[active], height, q, spectrum)
     validation = compare_references(sampled, observed, step, k0, bridge is not None, improved=improved)
     diagnostics = {
-        "algorithm": (IMPROVED if improved else CENTROID).replace("_", "-"), "gaugePower": 2, "k0Source": k0_source,
+        "algorithm": mode.replace("_", "-"), "gaugePower": 2, "k0Source": k0_source,
         "commonK0RadPerUm": k0, "commonK0ValidPixels": valid_pixels, "saturatedPixels": int(saturated.sum()),
         "modelOriginNm": 1000 * z[anchor], "modelPositionNm": 1000 * (display_z - z[anchor]),
         "initialModelPositionNm": 1000 * initial, "initialSpectrum": initial_spectrum,
@@ -238,7 +247,7 @@ def _run(cube, step, k0, limit, k0_source, valid_pixels, progress, improved):
     return {"h": full_h, "z": position_nm, "d": diagnostics}
 
 
-def reconstruct(cube, step_um, k0, maximum, k0_source, valid_pixels, progress=None, *, improved=False):
+def reconstruct(cube, step_um, k0, maximum, k0_source, valid_pixels, progress=None, *, mode=CENTROID):
     """前端负责校验输入并用共用的 FFT 预览函数求自动 K0。"""
     with threadpool_limits(limits=2, user_api="blas"):
-        return _run(cube, step_um, k0, maximum, k0_source, valid_pixels, progress, improved)
+        return _run(cube, step_um, k0, maximum, k0_source, valid_pixels, progress, mode)

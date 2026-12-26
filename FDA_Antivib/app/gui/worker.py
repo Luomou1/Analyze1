@@ -16,7 +16,7 @@ import numpy as np
 from PySide6.QtCore import QObject, Signal, Slot
 
 from app.reconstruction.engine import analyze, preview_spectrum as estimate_global_k0
-from app.reconstruction.bridge_config import BRIDGE_MODES, CENTROID_MODES, IMPROVED
+from app.reconstruction.bridge_config import BRIDGE_MODES, CENTROID_MODES, INTERVAL_MODES, gap_summary
 from app.reconstruction.high2g_new_config import High2GNewConfig
 from app.reconstruction.gfda_1_config import Gfda1Config, Gfda1SpectrumMode
 from app.reconstruction.metro_options import MetroOptions
@@ -232,12 +232,14 @@ class AnalysisWorker(QObject):
                     pairs = '、'.join(f'{f}–{f+1}' for f in check['fromFrames'])
                     choice = '采用重新拟合结果' if check['accepted'] else '保留原解'
                     self.log.emit(f'条纹级次复核，第 {pairs} 帧，{choice}。')
-                if analysis_method == IMPROVED:
+                if analysis_method in INTERVAL_MODES:
                     isolated = result['bridgev2_fit']['isolatedFrames']
                     if len(isolated):
                         ids = '、'.join(map(str, isolated+1))
                         self.log.emit(f'孤立帧 {ids} 不参与联合优化和求高，保留初始化帧间隔。')
-                    if result['bridgev2_bridged']:
+                    for message in gap_summary(result['bridgev2_fit']):
+                        self.log.emit(message)
+                    if result['bridgev2_bridged'] and not result['bridgev2_fit'].get('gapConstraints'):
                         self.log.emit('暗区及交界处保留初始化帧间隔，暗区位移无独立观测。')
                 elif result['bridgev2_bridged']:
                     self.log.emit('条纹分段，段间位置依赖输入步长。暗区位移无独立观测。')

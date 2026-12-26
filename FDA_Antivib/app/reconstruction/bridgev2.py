@@ -1,7 +1,7 @@
 """重心版在 Python 进程内估计 K0、扫描轨迹、公共复谱和高度。"""
 import numpy as np
 
-from app.reconstruction.bridge_config import BRIDGE_MODES, CENTROID, CENTROID_MODES, IMPROVED, PEAK
+from app.reconstruction.bridge_config import BRIDGE_MODES, CENTROID, CENTROID_MODES, CONSTRAINED, PEAK
 from app.reconstruction.bridge_peak import run_peak_matlab as _run_matlab
 
 
@@ -83,7 +83,7 @@ def analyze_bridgev2(cube, step_um, start_um, maximum, common_k0, progress=None,
             preview = preview_centroid(data, step_um, maximum, preview_progress)
             k0, valid_pixels = preview["k0_value"], preview["candidate_count"]
         result = reconstruct(data, step_um, k0, maximum, "automatic" if automatic else "manual",
-                             valid_pixels, progress, improved=mode == IMPROVED)
+                             valid_pixels, progress, mode=mode)
     elif mode == PEAK:
         result = _run_matlab(data, step_um, k0, maximum, mode)
     else:
@@ -155,6 +155,20 @@ def smoke_test(mode) -> bool:
         and np.std(automatic["h_prime"]-height[:, :, 0]) < 5
         and np.allclose(automatic["h_prime"], manual["h_prime"], atol=1e-5, rtol=0)
     )
+    if passed and mode == CONSTRAINED:
+        # 额外跑一组分离条纹，确认分发包实际执行了严格约束。
+        t = np.arange(171)
+        delay = 50*t + 8*np.sin(2*np.pi*.31*t) - (1900 + 2*y - 2*x + 4650*(x >= 24))
+        signal = 1050*np.exp(-.5*(delay/430)**2)*np.cos(4*np.pi/570*delay+.3)
+        split = np.rint(2048+signal+np.random.default_rng(76).normal(0, 7, signal.shape))
+        linked = analyze_bridgev2(split, .05, 0, 4095, 2*np.pi/.57, mode=mode)
+        links = linked["bridgev2_fit"]["gapConstraints"]
+        if len(links) != 1 or not linked["bridgev2_converged"]:
+            return False
+        a, b = linked["bridgev2_islands"]
+        z = linked["bridgev2_model_positions_um"]
+        if abs(z[b].mean()-z[a].mean()-.05*(b.mean()-a.mean())) > 1e-9:
+            return False
     if passed and mode in CENTROID_MODES:
         from matplotlib.backends.backend_agg import FigureCanvasAgg
         from matplotlib.figure import Figure

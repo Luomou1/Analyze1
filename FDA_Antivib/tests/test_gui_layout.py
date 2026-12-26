@@ -191,7 +191,8 @@ def test_main_window_uses_guided_console_layout(qtbot, safe_main_window) -> None
         "normal", "high", "high1g", "high2g", "high2g-new", "high2g-64",
         "gfda", "gfda_1",
         "v8_3_1_bridgev2_peak", "v8_3_1_bridgev2_centroid",
-        "v8_3_1_bridgev2_centroid_improved", "gfda-metro", "fda",
+        "v8_3_1_bridgev2_centroid_improved", "v8_3_1_bridgev2_centroid_constrained",
+        "gfda-metro", "fda",
     ]
     window.analysis_method.setCurrentIndex(window.analysis_method.findData("high2g"))
     assert window.analysis_mode_label.text() == "High 2G"

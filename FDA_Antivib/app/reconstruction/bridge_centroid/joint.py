@@ -194,6 +194,10 @@ def _fit_once(ref, z, height, q, spectrum, gauge, dynamic, osc, frames, basis, c
     weights = 1 / ref.noise
     fringe = TAU / gauge.center
     initial = z.copy()
+    linked = intervals is not None and intervals.gaps is not None
+    if linked:
+        gap_j = intervals.gap_jacobian
+        gap_normal = gap_j.T @ gap_j
     precision, sigma, motion_modes = (fixed_motion if fixed_motion is not None
                                       else (np.zeros((n, n)), np.inf, 0))
     trust, streak, accepted_steps = 1e-4, 0, 0
@@ -233,9 +237,15 @@ def _fit_once(ref, z, height, q, spectrum, gauge, dynamic, osc, frames, basis, c
             precision, sigma, motion_modes = _motion_precision(information, score, z, osc, frames, constraint, fringe)
             streak = 0
         drift = precision @ z
-        score -= drift
         data_loss = float(np.sum(residual**2))
         val = data_loss + z @ drift
+        normal = precision
+        if linked:
+            # 距离等式已在间隔变量中精确消元。这里只计入暗区预测改动的代价。
+            normal = precision + gap_normal
+            drift = drift + gap_j.T @ intervals.gaps.residual(intervals.steps)
+            val += intervals.gap_cost(intervals.steps)
+        score -= drift
         trace["objective"].append(val)
         trace["dataLoss"].append(data_loss)
         trace["sigmaHistoryNm"].append(1000 * sigma)
@@ -251,11 +261,11 @@ def _fit_once(ref, z, height, q, spectrum, gauge, dynamic, osc, frames, basis, c
         if intervals is not None and not dynamic:
             # 无动态证据时只更新可估间隔共有的步长增量，不改变预测间隔。
             v = (intervals.uniform / linalg.norm(intervals.uniform))[:, None]
-            f = np.array([max((v.T @ (information + precision) @ v).item(), EPS)])
+            f = np.array([max((v.T @ (information + normal) @ v).item(), EPS)])
         elif fixed_positions:
             v, f = np.empty((n, 0)), np.empty(0)
         else:
-            v, f = _motion_modes(symmetric(information + precision), basis, frames, dynamic, fringe, n)
+            v, f = _motion_modes(symmetric(information + normal), basis, frames, dynamic, fringe, n)
         if v is None:
             status = "insufficient information"
             break
@@ -268,7 +278,7 @@ def _fit_once(ref, z, height, q, spectrum, gauge, dynamic, osc, frames, basis, c
             if fixed_positions:
                 delta_z = np.zeros_like(z)
             else:
-                lm_h = v.T @ (g_normal - c @ lm_s @ c.T + precision) @ v
+                lm_h = v.T @ (g_normal - c @ lm_s @ c.T + normal) @ v
                 delta_z = v @ linalg.solve(lm_h + trust * f.max() * np.eye(len(lm_h)),
                                            v.T @ (g_score - c @ lm_s @ gs - drift), check_finite=False)
             if intervals is not None:
@@ -289,6 +299,8 @@ def _fit_once(ref, z, height, q, spectrum, gauge, dynamic, osc, frames, basis, c
                 trial_wave = fringe_field(trial_z, trial_h, q, trial_s)
                 trial_residual = (raw - np.maximum(0, amplitude(trial_wave, raw)) * trial_wave) * weights
                 value = np.sum(trial_residual**2) + trial_z @ precision @ trial_z
+                if linked:
+                    value += intervals.gap_cost(trial_steps)
                 if value <= val:
                     accepted = True
                     break

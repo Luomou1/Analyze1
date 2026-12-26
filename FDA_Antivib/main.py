@@ -20,8 +20,8 @@ def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if "--smoke-test-bridgev2" in args or "--smoke-test-bridgev2-centroid" in args:
         from app.reconstruction.bridgev2 import smoke_test
-        from app.reconstruction.bridge_config import BRIDGE_MODES, CENTROID, IMPROVED
-        modes = [CENTROID, IMPROVED] if "--smoke-test-bridgev2-centroid" in args else BRIDGE_MODES
+        from app.reconstruction.bridge_config import BRIDGE_MODES, CENTROID_MODES
+        modes = [m for m in BRIDGE_MODES if m in CENTROID_MODES] if "--smoke-test-bridgev2-centroid" in args else BRIDGE_MODES
         try:
             return 0 if all(smoke_test(mode) for mode in modes) else 1
         except (OSError, RuntimeError, ValueError) as error:

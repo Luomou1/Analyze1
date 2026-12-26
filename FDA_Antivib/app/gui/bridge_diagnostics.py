@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 
 from app.gui.mpl_canvas import TabFigureCanvas
 from app.gui.mpl_font import configure_matplotlib_fonts
-from app.reconstruction.bridge_config import IMPROVED
+from app.reconstruction.bridge_config import INTERVAL_MODES
 from app.plotting.bridge_panels import ALIGNMENT, ORDER, PANEL_LABELS, UPDATES, panel_status
 from app.plotting.bridge_profiles import WAVEFORM, EXTENSION, VALIDATION, fit_runs
 from app.plotting.bridge_diagnostics import (
@@ -77,7 +77,7 @@ class BridgeDiagnosticsTab(QWidget):
 
     def set_result(self, result, label):
         self._result = result
-        improved = result.extras.get("analysis_method") == IMPROVED
+        improved = result.extras.get("analysis_method") in INTERVAL_MODES
         self.figure_select.setItemText(self.figure_select.findData(ORDER),
             "初始化与联合优化对比" if improved else PANEL_LABELS[ORDER])
         # 不同工况常使用相同的 round_01 目录。新输入不能覆盖已加入的曲线。
@@ -182,8 +182,12 @@ class BridgeDiagnosticsTab(QWidget):
         elif kind == WAVEFORM:
             self._status.setText(f"初始与最终复谱直接合成公共波形 · {self.reference_select.currentText()} 残差取最长连续拟合段")
         elif kind == EXTENSION:
-            rule = ("首尾、内部暗区和交界处沿用初始化间隔。"
-                    if extra.get("analysis_method") == IMPROVED else "首尾沿用初始化间隔，内部暗区沿用原模型。")
+            if extra.get("bridgev2_fit", {}).get("gapConstraints"):
+                rule = "首尾保留初始化间隔，跨暗区预测步长已按严格约束调整。"
+            elif extra.get("analysis_method") in INTERVAL_MODES:
+                rule = "首尾、内部暗区和交界处沿用初始化间隔。"
+            else:
+                rule = "首尾沿用初始化间隔，内部暗区沿用原模型。"
             self._status.setText(f"步长实线为有效估计，虚线为预测。{rule}预测帧不参与求高或评分。")
         elif kind == VALIDATION:
             val = extra["bridgev2_validation"]
