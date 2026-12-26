@@ -2,6 +2,7 @@
 import hashlib
 import io
 from http.client import RemoteDisconnected
+from urllib.error import HTTPError
 
 import pytest
 from app import update_checker as updates
@@ -145,3 +146,124 @@ def test_explicit_https_proxy_keeps_priority(monkeypatch):
     monkeypatch.setattr(network, "build_opener", lambda *args: pytest.fail("unexpected proxy override"))
     monkeypatch.setattr(network, "urlopen", lambda *a, **kw: io.BytesIO(b"{}"))
     assert {} == updates._request_json(updates.RELEASE_API_URL)
+
+
+WEB = "https://github.com/Luomou1/Analyze1/releases/"
+TAG_URL = WEB + "tag/v1.0.0"
+DIGEST = "sha256:" + hashlib.sha256(DATA).hexdigest()
+LINK = f'<a href="/Luomou1/Analyze1/releases/download/v1.0.0/{NAME}">setup.exe</a>'
+CHECKSUM = f'<clipboard-copy value="{DIGEST}"></clipboard-copy>'
+
+
+def _github_after_limit(monkeypatch, tmp_path, *, code=403, tag=TAG_URL, row=None):
+    calls = []
+    listing = row if row is not None else f'<li>{LINK}<span>147 MB</span>{CHECKSUM}</li>'
+
+    def request(req, timeout):
+        url = req.full_url
+        calls.append(url)
+        if url == updates.RELEASE_API_URL:
+            raise HTTPError(url, code, "rate limited",
+                            {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "150"}, None)
+        if url == WEB + "latest":
+            response = io.BytesIO()
+            response.url = tag
+            return response
+        if url == WEB + "expanded_assets/v1.0.0":
+            response = io.BytesIO(listing.encode())
+            response.url = url
+            return response
+        if url == BROWSER:
+            if req.get_header("Range") == "bytes=0-0":
+                return Response(DATA[:1], 0, 0)
+            return Response(DATA)
+        pytest.fail("unexpected update source: " + url)
+
+    monkeypatch.setattr(updates, "_api_resume_at", 0, raising=False)
+    monkeypatch.setattr(updates.time, "time", lambda: 100)
+    monkeypatch.setattr(updates, "_open_update", request)
+    monkeypatch.setattr(updates, "update_cache_dir", lambda: tmp_path)
+    return calls
+
+
+@pytest.mark.parametrize("code", [403, 429])
+def test_rate_limited_check_can_download_verified_official_installer(monkeypatch, tmp_path, code):
+    calls = _github_after_limit(monkeypatch, tmp_path, code=code)
+    result = updates.check_latest_update("0.1.11")
+    assert result.update_available and result.latest_version == "v1.0.0"
+    assert (NAME, len(DATA), DIGEST[7:], BROWSER) == (
+        result.asset_name, result.asset_size, result.sha256, result.download_url)
+    assert not result.asset_api_url
+    assert DATA == updates.download_update(result).read_bytes()
+    assert not updates.check_latest_update("1.0.0").update_available
+    assert calls.count(updates.RELEASE_API_URL) == 1
+    monkeypatch.setattr(updates.time, "time", lambda: 151)
+    assert updates.check_latest_update("0.1.11").cached_path == tmp_path / NAME
+    assert calls.count(updates.RELEASE_API_URL) == 2
+
+
+@pytest.mark.parametrize("tag,row", [
+    ("https://github.com/elsewhere/Analyze1/releases/tag/v1.0.0", None),
+    (TAG_URL + "/unexpected", None),
+    (TAG_URL, f"<li>{LINK}</li><li>{CHECKSUM}</li>"),
+    (TAG_URL, f"<li>{LINK}{CHECKSUM}</li><li>{LINK}{CHECKSUM}</li>"),
+    (TAG_URL, f"<li>{LINK}{CHECKSUM.replace(DIGEST, 'sha256:invalid')}</li>"),
+])
+def test_fallback_rejects_wrong_source_and_unbound_digest(monkeypatch, tmp_path, tag, row):
+    calls = _github_after_limit(monkeypatch, tmp_path, tag=tag, row=row)
+    with pytest.raises(RuntimeError, match="发布页"):
+        updates.check_latest_update("0.1.11")
+    assert BROWSER not in calls
+    assert not list(tmp_path.iterdir())
+
+
+def test_rate_limited_latest_needs_no_asset_query(monkeypatch, tmp_path):
+    calls = _github_after_limit(monkeypatch, tmp_path)
+    assert not updates.check_latest_update("1.0.0").update_available
+    assert [updates.RELEASE_API_URL, WEB + "latest"] == calls
+
+
+@pytest.mark.parametrize("case", ["wrong_url", "wrong_range", "wrong_length", "ignored_range"])
+def test_web_metadata_verifies_exact_size_and_source(case, monkeypatch, tmp_path):
+    _github_after_limit(monkeypatch, tmp_path)
+    official = updates._open_update
+
+    def probe(req, timeout):
+        if req.full_url != BROWSER:
+            return official(req, timeout)
+        if case == "ignored_range":
+            return Response(DATA, status=200)
+        response = Response(DATA[:1], 0, 0)
+        if case == "wrong_url":
+            response.url = "https://example.test/" + NAME
+        elif case == "wrong_range":
+            response.headers["Content-Range"] = "bytes 1-1/20"
+        else:
+            response.headers["Content-Length"] = "99"
+        return response
+
+    monkeypatch.setattr(updates, "_open_update", probe)
+    if case == "ignored_range":
+        assert len(DATA) == updates.check_latest_update("0.1.11").asset_size
+    else:
+        with pytest.raises(RuntimeError, match="发布页"):
+            updates.check_latest_update("0.1.11")
+    assert not list(tmp_path.iterdir())
+
+
+def test_retry_after_prevents_early_api_requests(monkeypatch, tmp_path):
+    _github_after_limit(monkeypatch, tmp_path)
+    official = updates._open_update
+    attempted = []
+
+    def request(req, timeout):
+        if req.full_url == updates.RELEASE_API_URL:
+            attempted.append(updates.time.time())
+            raise HTTPError(req.full_url, 429, "too many requests", {"Retry-After": "30"}, None)
+        return official(req, timeout)
+
+    monkeypatch.setattr(updates, "_open_update", request)
+    for tick in [100, 110, 129, 130]:
+        monkeypatch.setattr(updates.time, "time", lambda: tick)
+        assert not updates.check_latest_update("1.0.0").update_available
+    assert [100, 130] == attempted

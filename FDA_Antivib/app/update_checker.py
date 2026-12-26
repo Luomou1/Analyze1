@@ -13,12 +13,15 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Callable
 
 from app import APP_NAME
 
 RELEASE_API_URL = "https://api.github.com/repos/Luomou1/Analyze1/releases/latest"
+_WEB_RELEASES = "https://github.com/Luomou1/Analyze1/releases/"
+_api_resume_at = 0
 USER_AGENT = "Analyze1-updater"
 _RETRY_LIMIT = 5
 _RANGE_SIZE = 8 * 1024 * 1024
@@ -156,10 +159,108 @@ def _verified(path: Path, size: int, digest: str) -> bool:
     return checksum.hexdigest() == digest
 
 
+class _InstallerRow(HTMLParser):
+    """只使用 GitHub 附件列表中与目标安装包同一行的摘要。"""
+
+    def __init__(self, path: str):
+        super().__init__()
+        self.path = path
+        self.matches = []
+        self.links = None
+        self.digests = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "li":
+            self.links, self.digests = [], []
+        elif self.links is not None:
+            fields = dict(attrs)
+            if tag == "a" and fields.get("href"):
+                self.links.append(fields["href"])
+            elif tag == "clipboard-copy":
+                self.digests.append(fields.get("value") or "")
+
+    def handle_endtag(self, tag):
+        if tag == "li" and self.links is not None:
+            if self.path in self.links:
+                self.matches.append(self.digests if self.links == [self.path] else [])
+            self.links = None
+
+
+def _web_release(current_version: str) -> dict:
+    """匿名接口限流时从同一公开仓库读取正式版，绝不跳过完整性校验。"""
+    headers = {"User-Agent": USER_AGENT, "Accept": "text/html"}
+    with _open_update(urllib.request.Request(_WEB_RELEASES + "latest", headers=headers), 12) as response:
+        page = response.url
+    match = re.fullmatch(re.escape(_WEB_RELEASES) + r"tag/(v[0-9]+\.[0-9]+\.[0-9]+)", page)
+    if not match:
+        raise ValueError("未识别到本仓库的正式版本")
+    tag = match[1]
+    release = dict(tag_name=tag, html_url=page, assets=[])
+    if not is_newer_version(tag, current_version):
+        return release
+
+    name = f"AnalysisProgram-{tag[1:]}-setup.exe"
+    url = f"{_WEB_RELEASES}download/{tag}/{name}"
+    listing = _WEB_RELEASES + "expanded_assets/" + tag
+    row = _InstallerRow(urllib.parse.urlsplit(url).path)
+    with _open_update(urllib.request.Request(listing, headers=headers), 12) as response:
+        if response.url != listing:
+            raise ValueError("附件列表来源不符")
+        row.feed(response.read(1024 * 1024).decode("utf-8"))
+    row.close()
+    if (len(row.matches) != 1 or len(row.matches[0]) != 1
+            or not re.fullmatch(r"sha256:[a-f0-9]{64}", row.matches[0][0])):
+        raise ValueError("无法确认该安装包的唯一 SHA-256 摘要")
+
+    # 网页仅显示四舍五入后的 MB。单字节请求可以得到精确长度，不预下载整包。
+    probe = urllib.request.Request(url, headers={
+        "User-Agent": USER_AGENT, "Accept": "application/octet-stream",
+        "Range": "bytes=0-0", "Accept-Encoding": "identity",
+    })
+    with _open_update(probe, 15) as response:
+        target = urllib.parse.urlsplit(response.url)
+        if response.url != url and (target.scheme, target.netloc) != ("https", "release-assets.githubusercontent.com"):
+            raise ValueError("安装包来源不符")
+        if response.status == 206:
+            span = re.fullmatch(r"bytes 0-0/([1-9][0-9]*)", response.headers.get("Content-Range", ""))
+            size = int(span[1]) if span else 0
+        else:
+            size = int(response.headers.get("Content-Length", "0"))
+        if size <= 0:
+            raise ValueError("无法获取安装包的精确大小")
+        _response_range(response, 0, 0, size)
+    release["assets"].append(dict(name=name, browser_download_url=url, size=size, digest=row.matches[0][0]))
+    return release
+
+
+def _latest_release(current_version: str) -> dict:
+    global _api_resume_at
+    now = int(time.time())
+    if now >= _api_resume_at:
+        try:
+            return _request_json(RELEASE_API_URL)
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (403, 429):
+                raise
+            headers = exc.headers or {}
+            reset = headers.get("X-RateLimit-Reset", "")
+            retry = headers.get("Retry-After", "")
+            # 仅在当前进程记住服务器的恢复时间，避免重复点击耗尽共享额度。
+            if headers.get("X-RateLimit-Remaining") == "0" and reset.isdecimal():
+                _api_resume_at = int(reset) + 1
+            if retry.isdecimal():
+                _api_resume_at = max(_api_resume_at, now + int(retry))
+            exc.close()
+    try:
+        return _web_release(current_version)
+    except (OSError, http.client.HTTPException, ValueError) as exc:
+        raise RuntimeError(f"GitHub 接口访问受限，备用发布页检查失败。{exc}") from exc
+
+
 def check_latest_update(current_version: str) -> UpdateInfo:
     """查询 GitHub 最新 Release，并返回是否需要更新。"""
     try:
-        release = _request_json(RELEASE_API_URL)
+        release = _latest_release(current_version)
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             raise RuntimeError("未找到公开 Release；若仓库是私有仓库，在线更新需要公开 Release 或配置公开更新源。") from exc
