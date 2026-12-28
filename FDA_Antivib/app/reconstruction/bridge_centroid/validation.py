@@ -27,20 +27,20 @@ def reference_errors(raw, z, height, q, spectrum):
     return np.sqrt(np.mean(residual**2, axis=1))
 
 
-def compare_references(ref, observed, step, k0, bridged, *, improved=False):
+def compare_references(ref, observed, step, k0, bridged, *, interval_init=None):
     if bridged or np.any(np.diff(np.flatnonzero(observed)) > 1):
         return {"reason": "分离条纹段不跨暗区做统一步长对照"}
     train, held = reference_split(ref.coordinates)
     if len(train) < 16 or not len(held):
         return {"reason": "没有足够的不重叠参考块"}
     try:
-        return _refit(ref.subset(train), ref.subset(held), observed, step, k0, improved)
+        return _refit(ref.subset(train), ref.subset(held), observed, step, k0, interval_init)
     except (ValueError, np.linalg.LinAlgError, FloatingPointError) as exc:
         # 诊断不可辨识时保留已完成的正式重建，并明确告知缺失原因。
         return {"reason": f"留出对照未完成，{exc}"}
 
 
-def _refit(training, held, observed, step, k0, improved):
+def _refit(training, held, observed, step, k0, interval_init):
     from . import _spectrum_start
 
     # 共享输入 K0 与有效帧范围，不借用全样本的最终频谱、轨迹或参考高度。
@@ -50,9 +50,9 @@ def _refit(training, held, observed, step, k0, improved):
         return {"reason": "训练块未形成连续有效条纹段"}
     wavelength = TAU / k0
     width = initial_bandwidth(training.raw, step, wavelength)
-    if improved:
-        from .intervals import interval_clock, fit_intervals
-        clock = interval_clock(training, step, wavelength, width, visible)
+    if interval_init is not None:
+        from .intervals import fit_intervals
+        clock = interval_init(training, step, wavelength, width, visible)
     else:
         clock = optical_clock(training, step, wavelength, width, visible)
     q, seed, gauge = _spectrum_start(training, step, 2*k0, wavelength,
@@ -72,7 +72,7 @@ def _refit(training, held, observed, step, k0, improved):
         if i == 0:
             fit = _fit_once(train, z, h[valid], q, seed.copy(), gauge, False, np.empty(0),
                             frames, None, None, fixed_positions=True)
-        elif improved:
+        elif interval_init is not None:
             # 两个对照均保留原帧号。统一步长仅开放一个增量，逐帧模型开放所有有效间隔。
             initial = clock.intervals.copy()
             if i == 1:

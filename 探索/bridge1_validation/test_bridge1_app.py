@@ -18,7 +18,8 @@ LEGACY = "v8_3_1_bridge1"
 PEAK = "v8_3_1_bridgev2_peak"
 CENTROID = "v8_3_1_bridgev2_centroid"
 IMPROVED = "v8_3_1_bridgev2_centroid_improved"
-STRICT = "v8_3_1_bridgev2_centroid_constrained"
+B = "v8_3_1_bridgev2_centroid_arma11"
+D_REFIT = "v8_3_1_bridgev2_centroid_arma21_refit"
 
 
 def sample_cube():
@@ -29,7 +30,7 @@ def sample_cube():
     return np.rint(2048+wave+noise).astype(np.float32)
 
 
-@pytest.mark.parametrize("mode", [PEAK, CENTROID, IMPROVED, STRICT])
+@pytest.mark.parametrize("mode", [PEAK, CENTROID, IMPROVED, B, D_REFIT])
 def test_controls_keep_manual_value_and_show_full_scan(tmp_path, mode):
     from PySide6.QtWidgets import QApplication
     from app.gui.main_window import MainWindow
@@ -111,14 +112,14 @@ def test_centroid_rejects_dark_and_nonuniform():
 def test_bridgev2_algorithms_are_registered():
     from app.reconstruction.bridge_config import BRIDGE_MODES
 
-    assert set(BRIDGE_MODES) == {PEAK, CENTROID, IMPROVED, STRICT}
+    assert set(BRIDGE_MODES) == {PEAK, CENTROID, IMPROVED, B, D_REFIT}
     with pytest.raises(ValueError, match="未知重建模式"):
         analyze(sample_cube(), .05, LEGACY)
     with pytest.raises(ValueError, match="未知重建模式"):
         preview_spectrum(sample_cube(), .05, analysis_method=LEGACY)
 
 
-@pytest.mark.parametrize("mode", [PEAK, CENTROID, IMPROVED, STRICT])
+@pytest.mark.parametrize("mode", [PEAK, CENTROID, IMPROVED, B, D_REFIT])
 def test_validation_and_matlab_dependency(monkeypatch, mode):
     monkeypatch.setattr(shutil, 'which', lambda _: None)
     with pytest.raises(ValueError, match='K0'):
@@ -136,7 +137,8 @@ def test_validation_and_matlab_dependency(monkeypatch, mode):
     pytest.param(PEAK, 16, marks=pytest.mark.skipif(not shutil.which('matlab'), reason='本机未安装 MATLAB')),
     (CENTROID, 2),
     (IMPROVED, 2),
-    (STRICT, 2),
+    (B, 2),
+    (D_REFIT, 2),
 ])
 def test_automatic_manual_real_process_and_export(tmp_path, mode, power):
     from app.core.result_model import AnalysisResult

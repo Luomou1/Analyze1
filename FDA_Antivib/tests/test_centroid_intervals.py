@@ -7,7 +7,8 @@ from app.reconstruction.engine import analyze, preview_spectrum
 
 
 MODE = "v8_3_1_bridgev2_centroid_improved"
-STRICT = "v8_3_1_bridgev2_centroid_constrained"
+B = "v8_3_1_bridgev2_centroid_arma11"
+D_REFIT = "v8_3_1_bridgev2_centroid_arma21_refit"
 
 
 def _scan(split):
@@ -29,6 +30,29 @@ def test_short_runs_and_boundaries():
     assert mask.sum() == 27
     with pytest.raises(ValueError, match="连续"):
         continuous_support(mask[:7])
+
+
+def test_unknown_centroid_mode_cannot_silently_run_the_original_algorithm():
+    from app.reconstruction.bridge_centroid import reconstruct
+
+    with pytest.raises(ValueError, match="未知重建模式"):
+        reconstruct(_scan(True), .05, 10.88, 4095, "manual", None, mode=MODE+"_removed")
+
+
+def test_constant_motion_predicts_nominal_and_too_few_pairs_raise():
+    from app.reconstruction.bridge_centroid.arma import predict_gaps
+
+    z = np.arange(24)*.05
+    cores = [np.arange(2, 9), np.arange(14, 21)]
+    valid = np.zeros(len(z)-1, dtype=bool)
+    valid[2:8] = valid[14:20] = True
+    shifted = z.copy()
+    shifted[14:] += .12
+    rebuilt, pred = predict_gaps(shifted, valid, cores, .05, 2)
+    np.testing.assert_allclose(rebuilt, z, atol=1e-12)
+    assert pred["sigmaNm"] == 0.
+    with pytest.raises(ValueError, match="有效帧间隔不足"):
+        predict_gaps(shifted, np.arange(len(valid))<2, cores, .05, 2)
 
 
 @pytest.mark.parametrize("split", [False, True])
@@ -94,104 +118,132 @@ def test_isolated_pair_stays_in_initialization_only(monkeypatch):
                                np.diff(d["bridgev2_model_positions_um"])[74:], atol=1e-12, rtol=0)
 
 
-def test_method_selector(qtbot):
+def test_method_selector(qtbot, tmp_path):
     from app.gui.main_window import MainWindow
 
     window = MainWindow()
     qtbot.addWidget(window)
+    window.folder_edit.setText(str(tmp_path))
     menu = window.analysis_method
     assert [menu.itemData(i) for i in range(menu.count())] == [
         "normal", "high", "high1g", "high2g", "high2g-new", "high2g-64",
-        "gfda", "gfda_1", PEAK, CENTROID, MODE, STRICT, "gfda-metro", "fda",
+        "gfda", "gfda_1", PEAK, CENTROID, MODE, B, D_REFIT, "gfda-metro", "fda",
     ]
     for index in range(menu.count()):
         menu.setCurrentIndex(index)
     menu.setCurrentIndex(menu.findData(MODE))
     assert menu.currentText() == "v8.3.1-重心改进版"
     assert window.fixed_k0.isEnabled()
-    menu.setCurrentIndex(menu.findData(STRICT))
-    assert menu.currentText() == "v8.3.1-重心改进约束版"
-    assert window.fixed_k0.isEnabled()
+    for mode, title in [(B, "v8.3.1-重心·暗区ARMA(1,1)"), (D_REFIT, "v8.3.1-重心·ARMA(2,1)重估")]:
+        menu.setCurrentIndex(menu.findData(mode))
+        assert menu.currentText() == title
+        assert window.fixed_k0.isEnabled()
+        assert window._build_params().analysis_method == mode
 
 
-@pytest.mark.parametrize("height", [0, 900])
-def test_constrained_mode_leaves_connected_scans_unchanged(height):
-    row, col, t = np.ogrid[:48, :48, :141]
-    z = 50*t + 7*np.sin(2*np.pi*.19*t)
-    delay = z-(3000+3*row-2*col+height*(col >= 24))
-    wave = 1000*np.exp(-.5*(delay/430)**2)*np.cos(4*np.pi/570*delay+.3)
-    cube = np.rint(2048+wave+np.random.default_rng(12).normal(0, 7, wave.shape))
-    old = analyze(cube, .05, MODE, common_k0=10.88)
-    new = analyze(cube, .05, STRICT, common_k0=10.88)
-    assert not old["bridgev2_bridged"] and not new["bridgev2_bridged"]
-    assert new["analysis_method"] == STRICT
-    assert not new["bridgev2_fit"]["gapConstraints"]
-    for key in ("h_prime", "scan_step_used_um", "bridgev2_model_positions_um",
-                "bridgev2_initial_positions_um", "bridgev2_complex_spectrum",
-                "bridgev2_support", "bridgev2_step_support"):
-        np.testing.assert_array_equal(old[key], new[key])
+@pytest.mark.parametrize("mode", [B, D_REFIT])
+def test_no_gap_skips_refit_and_keeps_the_original_scan_ends(mode):
+    cube = _scan(False)
+    result = analyze(cube, .05, mode, common_k0=10.88)
+    assert result["analysis_method"] == mode
+    assert not result["bridgev2_bridged"]
+    assert result["bridgev2_fit"]["gapPrediction"] is None
+    final = np.diff(result["bridgev2_model_positions_um"])
+    initial = np.diff(result["bridgev2_initial_positions_um"])
+    dark = ~result["bridgev2_step_support"]
+    np.testing.assert_allclose(final[dark], initial[dark], atol=1e-12)
+    assert "rms" in result["bridgev2_validation"]
+    if mode == B:
+        before = analyze(cube, .05, MODE, common_k0=10.88)
+        for key in ("h_prime", "bridgev2_initial_positions_um", "bridgev2_model_positions_um"):
+            np.testing.assert_array_equal(before[key], result[key])
+    else:
+        assert np.nanmean(result["h_prime"]) == pytest.approx(2363.971, abs=.05)
 
 
-def test_strict_step_uses_nominal_spacing_but_keeps_gap_shape():
+@pytest.mark.parametrize("mode,model,expected_nm,height_nm", [
+    (B, "ARMA(1,1)", 2544.3653, 4278.6702),
+    (D_REFIT, "ARMA(2,1)", 2546.2054, 4253.6989),
+])
+def test_refit_matches_experiment_and_reaches_height_and_origin(mode, model, expected_nm, height_nm):
     from app.core.result_model import AnalysisResult
-    from app.plotting.bridge_panels import ORDER, panel_profiles
+    from app.plotting.bridge_panels import ORDER, panel_profiles, panel_status
+    from app.reconstruction.bridge_config import gap_summary
 
+    # 固定公开的合成输入，对照集成前独立实验的暗区总位移和全场高度均值。
     cube = _scan(True)
-    step = .049
-    before = analyze(cube, step, MODE, start_um=1.25, common_k0=10.88)
-    data = analyze(cube, step, STRICT, start_um=1.25, common_k0=10.88)
-    assert before["bridgev2_bridged"] and data["bridgev2_bridged"]
-    assert data["bridgev2_converged"]
+    data = analyze(cube, .05, mode, start_um=1.25, common_k0=10.88)
+    assert data["bridgev2_bridged"] and data["bridgev2_converged"]
+    assert data["analysis_method"] == mode
+    fit = data["bridgev2_fit"]
+    pred = fit["gapPrediction"]
+    assert pred["model"] == model
+    assert fit["activeFrames"].size > 0
     a, b = data["bridgev2_islands"]
+    i, j = a[-1], b[0]
+    assert pred["ranges"] == [(i+1, j+1)]
+    assert model in " ".join(gap_summary(fit))
+    assert not data["bridgev2_step_support"][i:j].any()
+    assert not data["bridgev2_support"][i+1:j].any()
+    assert np.isnan(data["scan_step_used_um"][i:j]).all()
     z = data["bridgev2_model_positions_um"]
     init = data["bridgev2_initial_positions_um"]
-    np.testing.assert_array_equal(before["bridgev2_initial_positions_um"], init)
-    np.testing.assert_allclose((b.mean()-a.mean())*step, z[b].mean()-z[a].mean(), atol=1e-11, rtol=0)
-    changes = np.diff(z)-np.diff(init)
-    gap = slice(a[-1], b[0])
-    assert abs(changes[gap].mean()) > 1e-9
-    np.testing.assert_allclose(changes[gap].mean(), changes[gap], atol=1e-12, rtol=0)
-    np.testing.assert_allclose(0., np.r_[changes[:a[0]], changes[b[-1]:]], atol=1e-12)
-    assert not data["bridgev2_step_support"][gap].any()
-    assert not data["bridgev2_support"][a[-1]+1:b[0]].any()
-    assert np.isnan(data["scan_step_used_um"][gap]).all()
-    link, = data["bridgev2_fit"]["gapConstraints"]
-    assert link["count"] == b[0]-a[-1]
-    assert link["adjustmentNm"] == pytest.approx(changes[gap].mean()*1000, abs=1e-9)
-    panel = panel_profiles(AnalysisResult.from_mapping(data), ORDER)[1]
-    pred = panel.curves[-1]
-    for j in range(a[-1], b[0]):
-        assert pred.y[pred.x == j+2].item() == pytest.approx(np.diff(z)[j]*1000, abs=1e-9)
+    delta = np.diff(z)-np.diff(init)
+    assert (z[j]-z[i])*1000 == pytest.approx(expected_nm, abs=.05)
+    assert np.mean(data["h_prime"]) == pytest.approx(height_nm+1250, abs=.05)
+    assert np.any(np.abs(delta[i:j]) > 1e-5)
+    np.testing.assert_allclose(0., np.r_[delta[:a[0]], delta[b[-1]:]], atol=1e-12)
+    if mode == B:
+        old = analyze(cube, .05, MODE, start_um=1.25, common_k0=10.88)
+        for key in ("bridgev2_initial_positions_um", "bridgev2_complex_spectrum", "scan_step_used_um"):
+            np.testing.assert_allclose(old[key], data[key], equal_nan=True, atol=1e-12)
+    else:
+        assert len(fit["initialArma"]) == 3
+        assert not np.allclose(fit["initialArma"], pred["coefficients"])
+    result = AnalysisResult.from_mapping(data)
+    assert model in panel_status(result, ORDER)
+    predicted = panel_profiles(result, ORDER)[1].curves[-1]
+    for edge in range(i, j):
+        assert predicted.y[predicted.x == edge+2].item() == pytest.approx(np.diff(z)[edge]*1000, abs=1e-9)
 
 
-@pytest.mark.parametrize("vary", [False, True])
-def test_interval_equations_hold_during_every_trial_with_multiple_gaps(vary):
-    from app.reconstruction.bridge_centroid.intervals import IntervalModel, accumulate
-    from app.reconstruction.bridge_centroid.gap import GapConstraints
+@pytest.mark.parametrize("order", [1, 2])
+def test_multiple_gaps_exclude_missing_inputs_and_preserve_all_other_steps(order):
+    from app.reconstruction.bridge_centroid.arma import predict_gaps
+    from app.reconstruction.bridge_centroid.intervals import accumulate
 
-    cores = [np.arange(3, 10), np.arange(15, 24), np.arange(33, 41)]
-    frames = np.concatenate(cores)
-    initial = .048 + (.004*np.cos(np.arange(48)) if vary else np.zeros(48))
-    free = np.zeros(48, bool)
+    cores = [np.arange(3, 13), np.arange(17, 31), np.arange(36, 49)]
+    observed = np.zeros(52, bool)
     for core in cores:
-        free[core[:-1]] = True
-    free[5] = False
-    links = GapConstraints(initial, cores, .051)
-    model = IntervalModel(initial, free, frames, gaps=links)
-    update = np.linspace(-.002, .003, free.sum())
-    start = accumulate(model.steps)[frames]
-    for scale in [0., .5, 1.]:
-        d, z = model.propose(update, scale)
-        axis = accumulate(d)
-        np.testing.assert_allclose(axis[frames], z)
-        for a, b in zip(cores, cores[1:]):
-            gap = slice(a[-1], b[0])
-            np.testing.assert_allclose(.051*(b.mean()-a.mean()), axis[b].mean()-axis[a].mean(),
-                                       atol=1e-12, rtol=0)
-            np.testing.assert_allclose(0., np.ptp(d[gap]-initial[gap]), atol=1e-12)
-        assert d[5] == initial[5]
-        np.testing.assert_allclose(scale*update, model.increments(z-start), atol=1e-12)
-        assert np.isfinite(model.gap_cost(d))
-        if vary:
-            np.testing.assert_allclose(model.gap_jacobian @ (z-start),
-                links.residual(d)-links.residual(model.steps), atol=1e-10)
+        observed[core[:-1]] = True
+    observed[5] = False
+    gaps = np.r_[12:17, 30:36]
+    steps = .05+.009*np.cos(np.arange(52)*1.4)
+    steps[7] = -.003
+    axis, info = predict_gaps(accumulate(steps), observed, cores, .05, order)
+    assert info["ranges"] == [(13, 18), (31, 37)]
+    keep = np.ones(52, bool)
+    keep[gaps] = False
+    np.testing.assert_allclose(steps[keep], np.diff(axis)[keep], atol=1e-13)
+    steps[gaps] += .25
+    # 缺口内的旧值不参与拟合，观察段内不能估计的间隔也不应被填平。
+    again, _ = predict_gaps(accumulate(steps), observed, cores, .05, order)
+    np.testing.assert_allclose(np.diff(axis)[gaps], np.diff(again)[gaps], atol=2e-6, rtol=0)
+
+
+def test_covariance_and_conditional_prediction_against_impulse_response():
+    from scipy.signal import lfilter
+    from app.reconstruction.bridge_centroid.arma import autocovariance, conditional_map
+
+    for ar, theta in [([.33], .8), ([-.62, -.91], .27)]:
+        hr = lfilter([1., -theta], [1., *(-np.asarray(ar))], np.r_[1., np.zeros(2000)])
+        expected = np.array([hr[:len(hr)-k]@hr[k:] for k in range(30)])
+        gamma = autocovariance(np.asarray(ar), theta, 30)
+        np.testing.assert_allclose(expected, gamma, atol=1e-11)
+        idx = np.arange(30)
+        visible = (idx<10) | (idx>18)
+        covariance = expected[abs(np.subtract.outer(idx, idx))]
+        y = np.cos(idx[visible])
+        oracle = covariance[:, visible] @ np.linalg.solve(covariance[visible][:, visible], y)
+        prediction, _ = conditional_map(gamma, visible)
+        np.testing.assert_allclose(oracle, prediction@y, atol=1e-11)

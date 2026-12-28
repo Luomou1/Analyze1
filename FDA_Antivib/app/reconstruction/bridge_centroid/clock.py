@@ -20,6 +20,7 @@ class Clock:
     oscillator: np.ndarray
     observed: np.ndarray
     intervals: np.ndarray | None = None
+    arma: tuple[float, ...] | None = None
 
 
 def _table(period, step, wavelength, width, phase):
@@ -190,7 +191,8 @@ def _ar_factor(n, ar):
     return np.eye(n) - ar[0] * np.eye(n, k=-1) - ar[1] * np.eye(n, k=-2)
 
 
-def _frame_profile(ref, line, height, table, fringe, visible, offset, *, time_mask=None):
+def _frame_candidates(ref, line, height, table, fringe, visible, offset):
+    """提取灰度支持的逐帧相位分支，运动模型在调用方选取。"""
     residual, amp, wave, slope = reference_residual(ref.raw, line + offset, height, table)
     baseline = (ref.raw - amp * wave).mean(axis=1, keepdims=True)
     weighted_amp = amp / ref.noise
@@ -198,9 +200,7 @@ def _frame_profile(ref, line, height, table, fringe, visible, offset, *, time_ma
     information = ((weighted_amp * slope)**2).sum(axis=0)
     strong = visible & (information > (12 / fringe)**2)
     if not np.any(strong):
-        if time_mask is not None:
-            return np.zeros(len(time_mask)), np.zeros(2), 0., np.zeros_like(time_mask)
-        return np.zeros_like(offset), np.zeros(2), 0., strong
+        return None
     weighted_residual = residual / ref.noise
     score = ((weighted_amp * slope) * weighted_residual).sum(axis=0)
     sample = offset[strong] + score[strong] / information[strong]
@@ -223,6 +223,16 @@ def _frame_profile(ref, line, height, table, fringe, visible, offset, *, time_ma
     aa, bb, ab = (a*a).sum(axis=0), (b*b).sum(axis=0), (a*b).sum(axis=0)
     diversity = np.maximum(0, 4 * (aa * bb - ab**2) / np.maximum((aa + bb)**2, TINY))
     first = _select_branch(centers, loss, variance, offset * diversity, np.full(n, 1/sigma0**2))
+    return first, centers, loss, variance, strong, noise_floor, sigma0
+
+
+def _frame_profile(ref, line, height, table, fringe, visible, offset, *, time_mask=None):
+    candidates = _frame_candidates(ref, line, height, table, fringe, visible, offset)
+    if candidates is None:
+        mask = visible if time_mask is None else time_mask
+        return np.zeros(len(mask)), np.zeros(2), 0., np.zeros_like(mask)
+    first, centers, loss, variance, strong, noise_floor, sigma0 = candidates
+    n = len(line)
     if time_mask is not None:
         # 条纹拟合只读有效曝光，AR(2) 仍按真实帧序计时。暗区方差无穷大，
         # 因而支路选择只保留运动预测，也不会把缺口两侧误当成连续三帧。
@@ -265,6 +275,23 @@ def _frame_profile(ref, line, height, table, fringe, visible, offset, *, time_ma
     return e, ar, sigma, strong
 
 
+def _profile_normal(ref, z, height, table):
+    """消去各参考块的背景、增益和高度后，得到可见曝光的位移法方程。"""
+    noise = ref.noise
+    residual, amp, wave, derivative = reference_residual(ref.raw, z, height, table)
+    residual /= noise
+    u = amp / noise * derivative
+    f = row_unit(center_rows(wave))
+    up = nuisance(u, f)
+    ih = np.maximum(row_square(up), TINY)
+    qh = up / np.sqrt(ih)[:, None]
+    uf, uh = u * f, u * qh
+    information = symmetric(np.diag((u*u).sum(axis=0)) - (u.T @ u)/u.shape[1] - uf.T @ uf - uh.T @ uh)
+    reduced_residual = residual - qh * (qh * residual).sum(axis=1, keepdims=True)
+    score = (u * reduced_residual).sum(axis=0)
+    return information, score, u, up, ih, residual
+
+
 def _coupled_correction(ref, line, e, height, table, fringe, ar, sigma, t, *, frames=None):
     if sigma <= 0:
         return e, height, 0.
@@ -284,17 +311,8 @@ def _coupled_correction(ref, line, e, height, table, fringe, ar, sigma, t, *, fr
         basis = linalg.null_space(np.ones((1, n)))
     noise = ref.noise
     for _ in range(5):
-        residual, amp, wave, derivative = reference_residual(ref.raw, line[frames] + e[frames], height, table)
-        residual /= noise
-        u = amp / noise * derivative
-        f = row_unit(center_rows(wave))
-        up = nuisance(u, f)
-        ih = np.maximum(row_square(up), TINY)
-        qh = up / np.sqrt(ih)[:, None]
-        uf, uh = u * f, u * qh
-        information = symmetric(np.diag((u*u).sum(axis=0)) - (u.T @ u)/u.shape[1] - uf.T @ uf - uh.T @ uh)
-        reduced_residual = residual - qh * (qh * residual).sum(axis=1, keepdims=True)
-        score = (u * reduced_residual).sum(axis=0)
+        information, score, u, up, ih, residual = _profile_normal(
+            ref, line[frames] + e[frames], height, table)
         if intervals:
             all_info, all_score = np.zeros((n, n)), np.zeros(n)
             all_info[np.ix_(frames, frames)] = information

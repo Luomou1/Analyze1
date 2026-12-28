@@ -1,11 +1,13 @@
 """BridgeV2 重心版的原生重建入口。"""
 
+from functools import partial
+
 import numpy as np
 from scipy.interpolate import CubicSpline, interp1d
 from threadpoolctl import threadpool_limits
 
-from ..bridge_config import CENTROID, CONSTRAINED, INTERVAL_MODES
-from .gap import GapConstraints
+from ..bridge_config import ARMA21_REFIT, ARMA_ORDERS, CENTROID, CENTROID_MODES, INTERVAL_MODES
+from .arma import predict_gaps
 from .clock import optical_clock
 from .intervals import continuous_support, fit_intervals, interval_clock
 from .islands import bridge_clock, detect_islands
@@ -113,12 +115,14 @@ def _run(cube, step, k0, limit, k0_source, valid_pixels, progress, mode):
         raise ValueError("有条纹的曝光少于四帧。")
     width = initial_bandwidth(ref.raw, step, wavelength)
     islands, strict, closed, reason, min_neck = detect_islands(ref, visible, counts=envelope if improved else None)
-    bridge = (bridge_clock(ref, islands, strict, closed, step, wavelength, width, intervals=improved)
+    # 局部波包、全帧和留出对照共享所选初始化方法。重新拟合暗区只发生在联合优化后。
+    interval_init = partial(interval_clock, use_arma=mode == ARMA21_REFIT) if improved else None
+    bridge = (bridge_clock(ref, islands, strict, closed, step, wavelength, width, interval_init=interval_init)
               if len(islands) >= 2 else None)
     if improved:
         # 全帧初始化先保留全部严格达标帧。只有进入联合拟合前才去掉孤立短段。
         init_mask = strict if bridge is None else np.isin(np.arange(n), bridge.active_frames)
-        clock = interval_clock(ref, step, wavelength, width, init_mask)
+        clock = interval_init(ref, step, wavelength, width, init_mask)
         keep = continuous_support(init_mask)
         active = np.flatnonzero(keep)
         z = clock.position
@@ -165,15 +169,22 @@ def _run(cube, step, k0, limit, k0_source, valid_pixels, progress, mode):
     fit_refs = ref.subset(slice(None), active)
     if improved:
         cores = bridge.cores if bridge is not None else [active]
-        # 单个条纹包（包括首尾孤立噪声帧）完全复用改进版，不凭标称阶高分流。
-        gaps = None
-        if mode == CONSTRAINED and any(b[0] > a[-1]+1 for a, b in zip(cores, cores[1:])):
-            gaps = GapConstraints(clock.intervals, cores, step)
-            height = gaps.seed_heights(height, groups, cores)
+        # 仅当不同波包之间有缺口时重算内部间隔，首尾孤立帧不触发预测。
         z, height, spectrum, fit, observed, edges, sd, step_sd, anchor = fit_intervals(
-            fit_refs, clock.intervals, height, q, spectrum, gauge, dynamic, active, cores, gaps=gaps)
-        if mode == CONSTRAINED and gaps is None:
-            fit["gapConstraints"] = []
+            fit_refs, clock.intervals, height, q, spectrum, gauge, dynamic, active, cores)
+        if mode in ARMA_ORDERS:
+            if clock.arma is not None:
+                fit["initialArma"] = clock.arma
+            fitted = z
+            z, prediction = predict_gaps(fitted, edges, cores, step, ARMA_ORDERS[mode])
+            fit["gapPrediction"] = prediction
+            if prediction is not None:
+                # 暗区累计位移改变后，下游参考块和扫描坐标共同平移，保持段内光程差。
+                if len(groups) != len(cores):
+                    raise ValueError("存在缺少有效参考块的独立条纹段。")
+                height = height.copy()
+                for group, core in zip(groups, cores, strict=True):
+                    height[group] += z[core[0]] - fitted[core[0]]
         fit["isolatedFrames"] = np.flatnonzero(init_mask & ~keep)
     else:
         z_fitted, height, spectrum, fit, information = joint_fit(
@@ -226,7 +237,7 @@ def _run(cube, step, k0, limit, k0_source, valid_pixels, progress, mode):
         progress(92)
     from .validation import compare_references, reference_errors
     errors = reference_errors(fit_refs.raw, z[active], height, q, spectrum)
-    validation = compare_references(sampled, observed, step, k0, bridge is not None, improved=improved)
+    validation = compare_references(sampled, observed, step, k0, bridge is not None, interval_init=interval_init)
     diagnostics = {
         "algorithm": mode.replace("_", "-"), "gaugePower": 2, "k0Source": k0_source,
         "commonK0RadPerUm": k0, "commonK0ValidPixels": valid_pixels, "saturatedPixels": int(saturated.sum()),
@@ -249,5 +260,7 @@ def _run(cube, step, k0, limit, k0_source, valid_pixels, progress, mode):
 
 def reconstruct(cube, step_um, k0, maximum, k0_source, valid_pixels, progress=None, *, mode=CENTROID):
     """前端负责校验输入并用共用的 FFT 预览函数求自动 K0。"""
+    if mode not in CENTROID_MODES:
+        raise ValueError(f"未知重建模式：{mode}")
     with threadpool_limits(limits=2, user_api="blas"):
         return _run(cube, step_um, k0, maximum, k0_source, valid_pixels, progress, mode)

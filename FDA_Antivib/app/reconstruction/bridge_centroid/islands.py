@@ -136,7 +136,8 @@ class Bridge:
     within_step_se: float
 
 
-def bridge_clock(ref, raw_islands, strict, closed, step, wavelength, width, *, intervals=False):
+def bridge_clock(ref, raw_islands, strict, closed, step, wavelength, width, *, interval_init=None):
+    intervals = interval_init is not None
     n = ref.raw.shape[1]
     fringe = wavelength / 2
     excess = np.maximum(ref.envelope()**2 - 4 * ref.variance[:, None], 0)
@@ -159,8 +160,7 @@ def bridge_clock(ref, raw_islands, strict, closed, step, wavelength, width, *, i
             continue
         try:
             if intervals:
-                from .intervals import interval_clock
-                local = interval_clock(ref.subset(pixels, window), step, wavelength, width, can_fit)
+                local = interval_init(ref.subset(pixels, window), step, wavelength, width, can_fit)
             else:
                 local = optical_clock(ref.subset(pixels, window), step, wavelength, width, can_fit)
         except ValueError as error:

@@ -26,7 +26,7 @@ def accumulate(steps):
     return np.r_[0., np.cumsum(steps)]
 
 
-def interval_clock(ref, step, wavelength, width, visible):
+def interval_clock(ref, step, wavelength, width, visible, *, use_arma=False):
     """原帧序列保留所有间隔，仅以有条纹帧的灰度拟合平均步长和逐帧扰动。"""
     n = len(visible)
     ids = np.flatnonzero(visible)
@@ -42,6 +42,10 @@ def interval_clock(ref, step, wavelength, width, visible):
     slope, width, phase, height, _ = _fit_line(
         subset, t[ids], origin, np.zeros(len(ids)), step, width, 0., height, *args, 10, osc)
     table = _table(period, step, wavelength, width, phase)
+    if use_arma:
+        from .arma_init import initialize_arma
+        return initialize_arma(subset, visible, args, slope, width, phase,
+                               height - (origin + t[0]*slope), table)
     dynamic = _departs_from_line(subset, origin + t[ids]*slope, height, table,
                                   np.ones(len(ids), dtype=bool), fringe)[0]
     changes = np.zeros(n-1)
@@ -75,7 +79,7 @@ def interval_clock(ref, step, wavelength, width, visible):
 class IntervalModel:
     """只把可估间隔放进法方程。T 的 QR 分解改善长扫描的条件数。"""
 
-    def __init__(self, initial, free, frames, *, gaps=None):
+    def __init__(self, initial, free, frames):
         self.steps = initial.copy()
         self.ids = np.flatnonzero(free)
         self.frames = frames
@@ -83,18 +87,8 @@ class IntervalModel:
             raise ValueError("没有可估计的连续间隔。")
         # T[j,i] = 1 表示第 i 个可估间隔在第 j 次观测之前。
         matrix = (frames[:, None] > self.ids).astype(float)
-        self.gaps = gaps
-        if gaps is not None:
-            gaps.adjust(self.steps)
-            gaps.restrict(matrix, frames, self.ids)
         self.basis, self.r = linalg.qr(matrix, mode="economic", check_finite=False)
-        if gaps is not None:
-            self.gap_jacobian = gaps.jacobian(self.ids, self.basis, self.r)
         self.uniform = matrix.sum(axis=1)
-
-    def gap_cost(self, steps):
-        residual = self.gaps.residual(steps)
-        return residual @ residual
 
     def increments(self, move):
         return linalg.solve_triangular(self.r, self.basis.T @ move, check_finite=False)
@@ -102,12 +96,10 @@ class IntervalModel:
     def propose(self, increments, scale):
         trial = self.steps.copy()
         trial[self.ids] += scale*increments
-        if self.gaps is not None:
-            self.gaps.adjust(trial)
         return trial, accumulate(trial)[self.frames]
 
 
-def fit_intervals(ref, initial, height, q, spectrum, gauge, dynamic, frames, cores, *, gaps=None):
+def fit_intervals(ref, initial, height, q, spectrum, gauge, dynamic, frames, cores):
     """有光区用灰度更新。若间隔失去可观测性，冻结到初始化值并从同一初态重算。"""
     n = len(initial)+1
     free = np.zeros(n-1, dtype=bool)
@@ -120,7 +112,7 @@ def fit_intervals(ref, initial, height, q, spectrum, gauge, dynamic, frames, cor
     passes = 0
     while True:
         passes += 1
-        model = IntervalModel(initial, free, frames, gaps=gaps)
+        model = IntervalModel(initial, free, frames)
         _, h, spec, fit, info, _ = _fit_once(
             ref, accumulate(model.steps)[frames], height, q, spectrum, gauge, dynamic,
             np.empty(0), frames, model.basis, trend, intervals=model)
@@ -136,8 +128,6 @@ def fit_intervals(ref, initial, height, q, spectrum, gauge, dynamic, frames, cor
         if np.all(supported[free]):
             break
         free &= supported
-    if gaps is not None:
-        fit["gapConstraints"] = gaps.diagnostics(model.steps)
     step_sd[~free] = np.nan
     fit.update(freeIntervals=model.ids, supportPasses=passes,
                stepUpdateNm=1000*(model.steps-initial))

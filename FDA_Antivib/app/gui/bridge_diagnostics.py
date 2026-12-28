@@ -182,8 +182,9 @@ class BridgeDiagnosticsTab(QWidget):
         elif kind == WAVEFORM:
             self._status.setText(f"初始与最终复谱直接合成公共波形 · {self.reference_select.currentText()} 残差取最长连续拟合段")
         elif kind == EXTENSION:
-            if extra.get("bridgev2_fit", {}).get("gapConstraints"):
-                rule = "首尾保留初始化间隔，跨暗区预测步长已按严格约束调整。"
+            prediction = extra.get("bridgev2_fit", {}).get("gapPrediction")
+            if prediction:
+                rule = f"首尾保留初始化间隔，内部暗区和交界处由 {prediction['model']} 预测。"
             elif extra.get("analysis_method") in INTERVAL_MODES:
                 rule = "首尾、内部暗区和交界处沿用初始化间隔。"
             else:

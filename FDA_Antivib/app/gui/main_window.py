@@ -46,7 +46,7 @@ from PySide6.QtWidgets import (
 
 from app import APP_NAME, __version__
 from app.reconstruction.diagnostics import build_pixel_analysis
-from app.reconstruction.bridge_config import BRIDGE_MODES, CENTROID_MODES, CONSTRAINED, INTERVAL_MODES, gap_summary
+from app.reconstruction.bridge_config import ARMA11, ARMA21_REFIT, BRIDGE_MODES, CENTROID_MODES, INTERVAL_MODES, gap_summary
 from app.gui.gfda_controls import GfdaControls
 from app.gui.gfda_1_controls import Gfda1Controls
 from app.gui.fda_controls import FdaControls
@@ -783,8 +783,10 @@ class MainWindow(QMainWindow):
             hint = "进入“算法配置”确认参数后，才启用公共 K0 和分析。"
         elif not self._is_analysis_ready():
             hint = "自动定 K0 或填写固定 K0 后，才启用正式分析。"
-        elif self.analysis_method.currentData() == CONSTRAINED:
-            hint = '仅在分离条纹段之间启用严格间隔约束。请核对名义步长。K0 填 0 自动计算。'
+        elif self.analysis_method.currentData() == ARMA11:
+            hint = 'AR(2) 初始化。用优化后的有效步长拟合 ARMA(1,1)，预测内部暗区。K0 填 0 自动计算。'
+        elif self.analysis_method.currentData() == ARMA21_REFIT:
+            hint = 'ARMA(2,1) 初始化。出现内部暗区时，用优化后的有效步长重估系数并预测。K0 填 0 自动计算。'
         elif self.analysis_method.currentData() in CENTROID_MODES:
             hint = '原生重建，K0 填 0 自动计算。重建后可查看重心版诊断。'
         elif self.analysis_method.currentData() in BRIDGE_MODES:
@@ -1451,7 +1453,7 @@ class MainWindow(QMainWindow):
                 if len(removed):
                     lines.append('保留初始化间隔的孤立帧  ' + '、'.join(map(str, removed+1)))
                 lines.extend(gap_summary(extra['bridgev2_fit']))
-                if extra['bridgev2_bridged'] and not extra['bridgev2_fit'].get('gapConstraints'):
+                if extra['bridgev2_bridged'] and 'gapPrediction' not in extra['bridgev2_fit']:
                     lines.append('暗区与交界处沿用初始化帧间隔，暗区位移无独立观测。')
             elif extra['bridgev2_bridged']:
                 lines.append('条纹分段，跨暗区高度依赖名义步长。')

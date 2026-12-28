@@ -1,7 +1,7 @@
 """重心版在 Python 进程内估计 K0、扫描轨迹、公共复谱和高度。"""
 import numpy as np
 
-from app.reconstruction.bridge_config import BRIDGE_MODES, CENTROID, CENTROID_MODES, CONSTRAINED, PEAK
+from app.reconstruction.bridge_config import ARMA_ORDERS, BRIDGE_MODES, CENTROID, CENTROID_MODES, PEAK
 from app.reconstruction.bridge_peak import run_peak_matlab as _run_matlab
 
 
@@ -155,19 +155,18 @@ def smoke_test(mode) -> bool:
         and np.std(automatic["h_prime"]-height[:, :, 0]) < 5
         and np.allclose(automatic["h_prime"], manual["h_prime"], atol=1e-5, rtol=0)
     )
-    if passed and mode == CONSTRAINED:
-        # 额外跑一组分离条纹，确认分发包实际执行了严格约束。
+    if passed and mode in ARMA_ORDERS:
+        # 在安装包内实际走过分离波包路径，检测漏打包和模型选择错误。
         t = np.arange(171)
         delay = 50*t + 8*np.sin(2*np.pi*.31*t) - (1900 + 2*y - 2*x + 4650*(x >= 24))
         signal = 1050*np.exp(-.5*(delay/430)**2)*np.cos(4*np.pi/570*delay+.3)
         split = np.rint(2048+signal+np.random.default_rng(76).normal(0, 7, signal.shape))
         linked = analyze_bridgev2(split, .05, 0, 4095, 2*np.pi/.57, mode=mode)
-        links = linked["bridgev2_fit"]["gapConstraints"]
-        if len(links) != 1 or not linked["bridgev2_converged"]:
+        pred = linked["bridgev2_fit"]["gapPrediction"]
+        if not pred or pred["model"] != f"ARMA({ARMA_ORDERS[mode]},1)" or not linked["bridgev2_converged"]:
             return False
         a, b = linked["bridgev2_islands"]
-        z = linked["bridgev2_model_positions_um"]
-        if abs(z[b].mean()-z[a].mean()-.05*(b.mean()-a.mean())) > 1e-9:
+        if pred["ranges"] != [(a[-1]+1, b[0]+1)] or linked["bridgev2_step_support"][a[-1]:b[0]].any():
             return False
     if passed and mode in CENTROID_MODES:
         from matplotlib.backends.backend_agg import FigureCanvasAgg

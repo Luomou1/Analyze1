@@ -239,7 +239,7 @@ class AnalysisWorker(QObject):
                         self.log.emit(f'孤立帧 {ids} 不参与联合优化和求高，保留初始化帧间隔。')
                     for message in gap_summary(result['bridgev2_fit']):
                         self.log.emit(message)
-                    if result['bridgev2_bridged'] and not result['bridgev2_fit'].get('gapConstraints'):
+                    if result['bridgev2_bridged'] and 'gapPrediction' not in result['bridgev2_fit']:
                         self.log.emit('暗区及交界处保留初始化帧间隔，暗区位移无独立观测。')
                 elif result['bridgev2_bridged']:
                     self.log.emit('条纹分段，段间位置依赖输入步长。暗区位移无独立观测。')
