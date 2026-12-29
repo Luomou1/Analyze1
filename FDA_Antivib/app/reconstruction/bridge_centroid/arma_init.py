@@ -42,7 +42,14 @@ def _select_motion(ref, ids, steps, step, slope, height, table, fringe):
     x = diff @ offsets + (slope-step)
     # 累加只用于把间隔代回光学模型，未观测帧不会因此增加灰度残差。
     design = np.vstack([np.zeros((1, len(x))), np.cumsum(mapping, axis=0)])[ids]
-    return x, mapping, design, precision, model.coefficients, strong
+    return x, mapping, design, precision, model.coefficients, strong, line + offsets
+
+
+def _sync_reference_heights(raw, height, selected_z, rebuilt_z):
+    """帧间隔重新累加后，保持每个参考块主条纹处的 z - h 不变。"""
+    # 缺测间隔两侧的零点偏移可能不同。各块按偏离背景最远的可见帧同步，亮纹和暗纹都可用。
+    anchors = np.argmax(np.abs(raw - np.median(raw, axis=1, keepdims=True)), axis=1)
+    return height + (rebuilt_z - selected_z)[anchors]
 
 
 def _refine(ref, nominal, x, design, precision, height, table, fringe):
@@ -81,16 +88,18 @@ def initialize_arma(ref, visible, args, slope, width, phase, height, table):
     steps = np.full(n-1, slope)
     used = visible.copy()
     if dynamic:
+        nominal = ids*step
         for _ in range(5):
             previous = accumulate(steps)
-            x, mapping, design, precision, coefficients, strong = _select_motion(
+            x, mapping, design, precision, coefficients, strong, selected_z = _select_motion(
                 ref, ids, steps, step, slope, height, table, fringe)
             used[ids] = strong
-            x, height = _refine(ref, ids*step, x, design, precision, height, table, fringe)
+            height = _sync_reference_heights(ref.raw, height, selected_z, nominal + design @ x)
+            x, height = _refine(ref, nominal, x, design, precision, height, table, fringe)
             # 调整公共步长时，缺失间隔随同一条件预测关系变化。
             direction = design.sum(axis=1)
             t = direction-direction.mean()
-            z = ids*step + design @ x
+            z = nominal + design @ x
             scale, width, phase, height, _ = _fit_line(
                 ref, t, 0., z-step*t, step, width, phase, height, *args, 4, oscillator)
             x = x + (scale-step)

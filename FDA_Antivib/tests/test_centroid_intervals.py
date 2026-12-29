@@ -19,6 +19,35 @@ def _scan(split):
     return np.rint(intensity + np.random.default_rng(76).normal(0, 7, intensity.shape)).astype(np.uint16)
 
 
+def test_arma21_refit_keeps_fringe_order_when_reaccumulating_steps():
+    # 旧版重新累加时丢失共同零点，斜平面的高度误差分成相差一个周期的两簇。
+    row, col, frame = np.ogrid[:120, :120, :171]
+    height = 3500 + 4*row + 8*col
+    delay = 50*frame + 8*np.sin(2*np.pi*.31*frame) - height
+    signal = 2048 + 1050*np.exp(-.5*(delay/430)**2)*np.cos(4*np.pi/570*delay + .3)
+    cube = np.rint(signal + np.random.default_rng(77).normal(0, 7, signal.shape)).astype(np.uint16)
+    result = analyze(cube, .05, D_REFIT)
+    error = result["h_prime"] - height[:, :, 0]
+    assert np.isfinite(error).all()
+    # 仅排除整个视场共用的高度原点，不对两簇分别平移或拟合斜率。
+    assert np.max(np.abs(error - np.median(error))) < 10.
+    assert result["bridgev2_fit"]["gapPrediction"] is None
+
+
+def test_arma21_sync_preserves_each_blocks_delay_across_a_gap():
+    from app.reconstruction.bridge_centroid.arma_init import _sync_reference_heights
+
+    # 两个波包分别平移 -0.11 和 +0.03 μm。第二块的主条纹是暗纹。
+    raw = np.array([[80., 150., 80., 80., 80., 80.],
+                    [95., 95., 95., 95., 10., 105.]])
+    before = np.array([2.65, 2.70, 2.75, 7.70, 7.75, 7.80])
+    after = np.array([2.54, 2.59, 2.64, 7.73, 7.78, 7.83])
+    height = np.array([2.68, 7.79])
+    synced = _sync_reference_heights(raw, height, before, after)
+    np.testing.assert_allclose([2.57, 7.82], synced, atol=1e-12, rtol=0)
+    np.testing.assert_allclose([.02, -.04], after[[1, 4]]-synced, atol=1e-12, rtol=0)
+
+
 def test_short_runs_and_boundaries():
     from app.reconstruction.bridge_centroid.intervals import continuous_support
 
@@ -158,19 +187,19 @@ def test_no_gap_skips_refit_and_keeps_the_original_scan_ends(mode):
         for key in ("h_prime", "bridgev2_initial_positions_um", "bridgev2_model_positions_um"):
             np.testing.assert_array_equal(before[key], result[key])
     else:
-        assert np.nanmean(result["h_prime"]) == pytest.approx(2363.971, abs=.05)
+        assert np.nanmean(result["h_prime"]) == pytest.approx(2363.9781, abs=.05)
 
 
 @pytest.mark.parametrize("mode,model,expected_nm,height_nm", [
     (B, "ARMA(1,1)", 2544.3653, 4278.6702),
-    (D_REFIT, "ARMA(2,1)", 2546.2054, 4253.6989),
+    (D_REFIT, "ARMA(2,1)", 2546.1609, 4251.3632),
 ])
 def test_refit_matches_experiment_and_reaches_height_and_origin(mode, model, expected_nm, height_nm):
     from app.core.result_model import AnalysisResult
     from app.plotting.bridge_panels import ORDER, panel_profiles, panel_status
     from app.reconstruction.bridge_config import gap_summary
 
-    # 固定公开的合成输入，对照集成前独立实验的暗区总位移和全场高度均值。
+    # 与集成前的独立实验对照。D 重估采用逐参考块同步零点后的暗区行程和全场高度均值。
     cube = _scan(True)
     data = analyze(cube, .05, mode, start_um=1.25, common_k0=10.88)
     assert data["bridgev2_bridged"] and data["bridgev2_converged"]
