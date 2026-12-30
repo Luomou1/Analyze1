@@ -2,13 +2,13 @@
 
 用于白光扫描干涉数据重建、平面分析和台阶分析的 Windows 桌面程序。界面基于 PySide6，数值计算使用 NumPy/SciPy/FINUFFT，二维和三维显示使用 Matplotlib 与 PyVista。运行时不需要安装 MetroPro，也不调用原厂 EXE/DLL 计算。
 
-当前版本 **v0.1.15**。点击“检查更新”可从 GitHub 获取正式版。版本接口返回 HTTP 403 或 429 时，程序改从同一仓库的正式发布页查询。下载支持断点续传和 SHA-256 校验。重心版的步长图用实线显示有效估计，用虚线显示预测。GFDA 的抗振改善仍待实测验收，项目未取得计量精度认证。
+当前版本 **v0.1.16**。点击“检查更新”可从 GitHub 获取正式版。版本接口返回 HTTP 403 或 429 时，程序改从同一仓库的正式发布页查询。下载支持断点续传和 SHA-256 校验。重心版的步长图用实线显示有效估计，用虚线显示预测。GFDA 的抗振改善仍待实测验收，项目未取得计量精度认证。
 
 ## 下载与安装
 
 从 [GitHub 最新正式版](https://github.com/Luomou1/Analyze1/releases/latest) 下载安装包。安装包适用于 Windows 10 1809 及以上和 Windows 11 x64，包含 Python 运行环境。安装时可选择目录，也可从程序内检查更新。
 
-在“算法与运行”中选择 **v8.3.1-重心·暗区ARMA(1,1)**、**v8.3.1-重心·ARMA(2,1)重估**、**v8.3.1-重心改进版** 或 **V8.3.1 BridgeV2 重心**，程序用 NumPy 和 SciPy 原生重建。公共 K0 填 `0` 时自动计算，填正数时使用手动值，单位为 rad/μm。峰值版仍需本机 MATLAB。
+在“算法与运行”中选择 **v8.3.1-重心·暗区ARMA(1,1)**、**v8.3.1-重心·ARMA(2,1)重估**、**ARMA(2,1)重估-阻尼更新版**、**v8.3.1-重心改进版** 或 **V8.3.1 BridgeV2 重心**，程序用 NumPy 和 SciPy 原生重建。公共 K0 填 `0` 时自动计算，填正数时使用手动值，单位为 rad/μm。峰值版仍需本机 MATLAB。
 
 “重心版诊断”有十一项视图。扫描位置偏差只画有效帧，首尾预测在“首尾延拓与有效轨迹”中单独标注。步长图和 Origin 导出按后一帧编号显示全部相邻间隔，预测不计入误差统计。改进版保留初始化间隔。两个 ARMA 版本只在独立条纹段间出现暗区时，使用联合优化后的有效步长预测暗区和交界间隔。日志会标明实际使用的模型和区间。详见[帧间隔算法备忘](FDA_Antivib/docs/重心版帧间隔算法备忘.md)。
 
@@ -50,6 +50,7 @@ cd FDA_Antivib
 | v8.3.1-重心改进版 | 以相邻帧间隔为变量。保留 AR(2) 预测并排除不足 6 帧的孤立段，暗区及交界处使用初始化间隔。 |
 | v8.3.1-重心·暗区ARMA(1,1) | 保留改进版的 AR(2) 初始化，联合优化结束后拟合 ARMA(1,1) 预测暗区。 |
 | v8.3.1-重心·ARMA(2,1)重估 | 从初始化开始以 ARMA(2,1) 处理帧间隔，联合优化后重估系数预测暗区。 |
+| ARMA(2,1)重估-阻尼更新版 | 保留原版初始化和暗区重估。联合优化时，完整接受更新后阻尼减半，缩短更新后阻尼加倍。两版最多更新 120 次。 |
 | GFDA（实验） | 初始 FDA/High 2G、扫描运动估计、非均匀频谱与 High 2G 输出。 |
 | GFDA-Metro（实验） | Metro 局部 High2G 初始尺度、完整帧运动估计与联合非均匀重建；与现有 GFDA 并列。 |
 
@@ -94,9 +95,9 @@ python -m pip install pyinstaller originpro
 pwsh -File scripts/build_windows_exe.ps1
 ```
 
-脚本生成 `dist/分析程序/`，执行 `--smoke-test-imports` 和 `--smoke-test-bridgev2-centroid` 检查，再生成 `dist/installer/分析程序-0.1.15-setup.exe`。用户只需运行这一个安装包。免安装运行时请保留 `分析程序.exe` 和同级的 `_internal` 文件夹。
+脚本生成 `dist/分析程序/`，执行 `--smoke-test-imports` 和 `--smoke-test-bridgev2-centroid` 检查，再生成 `dist/installer/分析程序-0.1.16-setup.exe`。用户只需运行这一个安装包。免安装运行时请保留 `分析程序.exe` 和同级的 `_internal` 文件夹。
 
-上传时使用英文文件名 `AnalysisProgram-0.1.15-setup.exe`。新版本同步更新 `app/__init__.py` 和 `pyproject.toml`，完成测试、源码提交与标签后上传安装包，并核对远端大小和 SHA-256。
+上传时使用英文文件名 `AnalysisProgram-0.1.16-setup.exe`。新版本同步更新 `app/__init__.py` 和 `pyproject.toml`，完成测试、源码提交与标签后上传安装包，并核对远端大小和 SHA-256。
 
 ## 问题反馈与许可状态
 

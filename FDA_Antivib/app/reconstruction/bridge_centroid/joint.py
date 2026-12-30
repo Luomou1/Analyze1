@@ -188,7 +188,7 @@ def joint_fit(ref, z, height, q, spectrum, gauge, dynamic, osc, frames, basis=No
 
 
 def _fit_once(ref, z, height, q, spectrum, gauge, dynamic, osc, frames, basis, constraint,
-              fixed_motion=None, *, fixed_positions=False, intervals=None):
+              fixed_motion=None, *, fixed_positions=False, intervals=None, adaptive_damping=False):
     n = len(z)
     raw = center_rows(ref.raw)
     weights = 1 / ref.noise
@@ -307,7 +307,8 @@ def _fit_once(ref, z, height, q, spectrum, gauge, dynamic, osc, frames, basis, c
         if intervals is not None:
             intervals.steps = trial_steps
         z, height, spectrum = trial_z, trial_h, trial_s
-        trust = max(trust / 2, 1e-9)
+        # 仅阻尼更新版在缩短更新量后加倍阻尼，避免下一轮再次提出过大的更新。
+        trust = max(2 * trust if adaptive_damping and alpha < 1 else trust / 2, 1e-9)
         accepted_steps += 1
         scaled_update = max(np.max(np.abs(alpha * delta_z)) * gauge.center,
                             np.max(np.abs(alpha * delta_h)) * gauge.center, linalg.norm(alpha * ds))

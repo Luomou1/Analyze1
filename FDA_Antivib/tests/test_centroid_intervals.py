@@ -9,6 +9,7 @@ from app.reconstruction.engine import analyze, preview_spectrum
 MODE = "v8_3_1_bridgev2_centroid_improved"
 B = "v8_3_1_bridgev2_centroid_arma11"
 D_REFIT = "v8_3_1_bridgev2_centroid_arma21_refit"
+D_DAMPED = "v8_3_1_bridgev2_centroid_arma21_refit_damped"
 
 
 def _scan(split):
@@ -46,6 +47,30 @@ def test_arma21_sync_preserves_each_blocks_delay_across_a_gap():
     synced = _sync_reference_heights(raw, height, before, after)
     np.testing.assert_allclose([2.57, 7.82], synced, atol=1e-12, rtol=0)
     np.testing.assert_allclose([.02, -.04], after[[1, 4]]-synced, atol=1e-12, rtol=0)
+
+
+def test_arma21_damping_converges_within_original_budget_without_changing_refit():
+    assert D_DAMPED in BRIDGE_MODES
+    # 固定 19 Hz 分离条纹样例。原求解器会用完 120 次更新，新入口不得改变它的行为。
+    y, x, t = np.ogrid[:120, :120, :171]
+    height = 1900 + 1.2*y - 1.2*x + 4650*(x >= 60)
+    phase = np.random.default_rng(8300).uniform(0, 2*np.pi)
+    delay = 50*t + 20*np.sin(2*np.pi*19*t/60 + phase) - height
+    signal = 2048 + 1050*np.exp(-.5*(delay/430)**2)*np.cos(4*np.pi/570*delay + .3)
+    cube = np.rint(signal + np.random.default_rng(8350).normal(0, 7, signal.shape)).astype(np.uint16)
+    damped = analyze(cube, .05, D_DAMPED)
+    original = analyze(cube, .05, D_REFIT)
+    before, after = original["bridgev2_fit"], damped["bridgev2_fit"]
+    assert before["termination"] == "iteration limit" and before["acceptedSteps"] == 120
+    assert after["converged"] and 0 < after["acceptedSteps"] < 120
+    assert after["gapPrediction"]["model"] == "ARMA(2,1)"
+    assert after["gapPrediction"]["ranges"] == before["gapPrediction"]["ranges"]
+    for key in ("relativeDropLimit", "scaledUpdateLimit", "consecutiveRequired", "initialArma"):
+        assert before[key] == after[key]
+    for key in ("bridgev2_initial_positions_um", "bridgev2_initial_spectrum", "bridgev2_step_support"):
+        np.testing.assert_array_equal(original[key], damped[key])
+    assert after["objective"][-1] < before["objective"][-1]
+    assert np.isfinite(damped["h_prime"]).all()
 
 
 def test_short_runs_and_boundaries():
@@ -156,22 +181,24 @@ def test_method_selector(qtbot, tmp_path):
     menu = window.analysis_method
     assert [menu.itemData(i) for i in range(menu.count())] == [
         "normal", "high", "high1g", "high2g", "high2g-new", "high2g-64",
-        "gfda", "gfda_1", PEAK, CENTROID, MODE, B, D_REFIT, "gfda-metro", "fda",
+        "gfda", "gfda_1", PEAK, CENTROID, MODE, B, D_REFIT, D_DAMPED, "gfda-metro", "fda",
     ]
     for index in range(menu.count()):
         menu.setCurrentIndex(index)
     menu.setCurrentIndex(menu.findData(MODE))
     assert menu.currentText() == "v8.3.1-重心改进版"
     assert window.fixed_k0.isEnabled()
-    for mode, title in [(B, "v8.3.1-重心·暗区ARMA(1,1)"), (D_REFIT, "v8.3.1-重心·ARMA(2,1)重估")]:
+    for mode, title in [(B, "v8.3.1-重心·暗区ARMA(1,1)"), (D_REFIT, "v8.3.1-重心·ARMA(2,1)重估"),
+                        (D_DAMPED, "ARMA(2,1)重估-阻尼更新版")]:
         menu.setCurrentIndex(menu.findData(mode))
         assert menu.currentText() == title
         assert window.fixed_k0.isEnabled()
         assert window._build_params().analysis_method == mode
 
 
-@pytest.mark.parametrize("mode", [B, D_REFIT])
+@pytest.mark.parametrize("mode", [B, D_REFIT, D_DAMPED])
 def test_no_gap_skips_refit_and_keeps_the_original_scan_ends(mode):
+    assert mode in BRIDGE_MODES
     cube = _scan(False)
     result = analyze(cube, .05, mode, common_k0=10.88)
     assert result["analysis_method"] == mode

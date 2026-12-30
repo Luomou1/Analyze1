@@ -46,7 +46,9 @@ from PySide6.QtWidgets import (
 
 from app import APP_NAME, __version__
 from app.reconstruction.diagnostics import build_pixel_analysis
-from app.reconstruction.bridge_config import ARMA11, ARMA21_REFIT, BRIDGE_MODES, CENTROID_MODES, INTERVAL_MODES, gap_summary
+from app.reconstruction.bridge_config import (
+    ARMA11, ARMA21_REFIT, ARMA21_REFIT_DAMPED, BRIDGE_MODES, CENTROID_MODES, INTERVAL_MODES, gap_summary,
+)
 from app.gui.gfda_controls import GfdaControls
 from app.gui.gfda_1_controls import Gfda1Controls
 from app.gui.fda_controls import FdaControls
@@ -787,6 +789,8 @@ class MainWindow(QMainWindow):
             hint = 'AR(2) 初始化。用优化后的有效步长拟合 ARMA(1,1)，预测内部暗区。K0 填 0 自动计算。'
         elif self.analysis_method.currentData() == ARMA21_REFIT:
             hint = 'ARMA(2,1) 初始化。出现内部暗区时，用优化后的有效步长重估系数并预测。K0 填 0 自动计算。'
+        elif self.analysis_method.currentData() == ARMA21_REFIT_DAMPED:
+            hint = 'ARMA(2,1) 重估。联合优化时，完整更新后阻尼减半，缩短更新后阻尼加倍。K0 填 0 自动计算。'
         elif self.analysis_method.currentData() in CENTROID_MODES:
             hint = '原生重建，K0 填 0 自动计算。重建后可查看重心版诊断。'
         elif self.analysis_method.currentData() in BRIDGE_MODES:

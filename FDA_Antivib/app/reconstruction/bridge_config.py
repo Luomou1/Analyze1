@@ -5,7 +5,8 @@ CENTROID = "v8_3_1_bridgev2_centroid"
 IMPROVED = "v8_3_1_bridgev2_centroid_improved"
 ARMA11 = "v8_3_1_bridgev2_centroid_arma11"
 ARMA21_REFIT = "v8_3_1_bridgev2_centroid_arma21_refit"
-ARMA_ORDERS = {ARMA11: 1, ARMA21_REFIT: 2}
+ARMA21_REFIT_DAMPED = "v8_3_1_bridgev2_centroid_arma21_refit_damped"
+ARMA_ORDERS = {ARMA11: 1, ARMA21_REFIT: 2, ARMA21_REFIT_DAMPED: 2}
 INTERVAL_MODES = frozenset((IMPROVED, *ARMA_ORDERS))
 CENTROID_MODES = INTERVAL_MODES | {CENTROID}
 BRIDGE_MODES = {
@@ -14,6 +15,7 @@ BRIDGE_MODES = {
     IMPROVED: "v8.3.1-重心改进版",
     ARMA11: "v8.3.1-重心·暗区ARMA(1,1)",
     ARMA21_REFIT: "v8.3.1-重心·ARMA(2,1)重估",
+    ARMA21_REFIT_DAMPED: "ARMA(2,1)重估-阻尼更新版",
 }
 
 

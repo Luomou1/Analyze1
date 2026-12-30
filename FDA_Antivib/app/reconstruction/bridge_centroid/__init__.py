@@ -6,7 +6,9 @@ import numpy as np
 from scipy.interpolate import CubicSpline, interp1d
 from threadpoolctl import threadpool_limits
 
-from ..bridge_config import ARMA21_REFIT, ARMA_ORDERS, CENTROID, CENTROID_MODES, INTERVAL_MODES
+from ..bridge_config import (
+    ARMA21_REFIT, ARMA21_REFIT_DAMPED, ARMA_ORDERS, CENTROID, CENTROID_MODES, INTERVAL_MODES,
+)
 from .arma import predict_gaps
 from .clock import optical_clock
 from .intervals import continuous_support, fit_intervals, interval_clock
@@ -116,7 +118,9 @@ def _run(cube, step, k0, limit, k0_source, valid_pixels, progress, mode):
     width = initial_bandwidth(ref.raw, step, wavelength)
     islands, strict, closed, reason, min_neck = detect_islands(ref, visible, counts=envelope if improved else None)
     # 局部波包、全帧和留出对照共享所选初始化方法。重新拟合暗区只发生在联合优化后。
-    interval_init = partial(interval_clock, use_arma=mode == ARMA21_REFIT) if improved else None
+    adaptive_damping = mode == ARMA21_REFIT_DAMPED
+    use_arma = mode in (ARMA21_REFIT, ARMA21_REFIT_DAMPED)
+    interval_init = partial(interval_clock, use_arma=use_arma) if improved else None
     bridge = (bridge_clock(ref, islands, strict, closed, step, wavelength, width, interval_init=interval_init)
               if len(islands) >= 2 else None)
     if improved:
@@ -171,7 +175,8 @@ def _run(cube, step, k0, limit, k0_source, valid_pixels, progress, mode):
         cores = bridge.cores if bridge is not None else [active]
         # 仅当不同波包之间有缺口时重算内部间隔，首尾孤立帧不触发预测。
         z, height, spectrum, fit, observed, edges, sd, step_sd, anchor = fit_intervals(
-            fit_refs, clock.intervals, height, q, spectrum, gauge, dynamic, active, cores)
+            fit_refs, clock.intervals, height, q, spectrum, gauge, dynamic, active, cores,
+            adaptive_damping=adaptive_damping)
         if mode in ARMA_ORDERS:
             if clock.arma is not None:
                 fit["initialArma"] = clock.arma
@@ -237,7 +242,8 @@ def _run(cube, step, k0, limit, k0_source, valid_pixels, progress, mode):
         progress(92)
     from .validation import compare_references, reference_errors
     errors = reference_errors(fit_refs.raw, z[active], height, q, spectrum)
-    validation = compare_references(sampled, observed, step, k0, bridge is not None, interval_init=interval_init)
+    validation = compare_references(sampled, observed, step, k0, bridge is not None, interval_init=interval_init,
+                                    adaptive_damping=adaptive_damping)
     diagnostics = {
         "algorithm": mode.replace("_", "-"), "gaugePower": 2, "k0Source": k0_source,
         "commonK0RadPerUm": k0, "commonK0ValidPixels": valid_pixels, "saturatedPixels": int(saturated.sum()),

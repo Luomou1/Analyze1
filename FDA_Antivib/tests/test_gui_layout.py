@@ -193,6 +193,7 @@ def test_main_window_uses_guided_console_layout(qtbot, safe_main_window) -> None
         "v8_3_1_bridgev2_peak", "v8_3_1_bridgev2_centroid",
         "v8_3_1_bridgev2_centroid_improved", "v8_3_1_bridgev2_centroid_arma11",
         "v8_3_1_bridgev2_centroid_arma21_refit",
+        "v8_3_1_bridgev2_centroid_arma21_refit_damped",
         "gfda-metro", "fda",
     ]
     window.analysis_method.setCurrentIndex(window.analysis_method.findData("high2g"))

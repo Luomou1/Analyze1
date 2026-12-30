@@ -99,7 +99,7 @@ class IntervalModel:
         return trial, accumulate(trial)[self.frames]
 
 
-def fit_intervals(ref, initial, height, q, spectrum, gauge, dynamic, frames, cores):
+def fit_intervals(ref, initial, height, q, spectrum, gauge, dynamic, frames, cores, *, adaptive_damping=False):
     """有光区用灰度更新。若间隔失去可观测性，冻结到初始化值并从同一初态重算。"""
     n = len(initial)+1
     free = np.zeros(n-1, dtype=bool)
@@ -115,7 +115,7 @@ def fit_intervals(ref, initial, height, q, spectrum, gauge, dynamic, frames, cor
         model = IntervalModel(initial, free, frames)
         _, h, spec, fit, info, _ = _fit_once(
             ref, accumulate(model.steps)[frames], height, q, spectrum, gauge, dynamic,
-            np.empty(0), frames, model.basis, trend, intervals=model)
+            np.empty(0), frames, model.basis, trend, intervals=model, adaptive_damping=adaptive_damping)
         valid = np.zeros(n, dtype=bool)
         supported = np.zeros(n-1, dtype=bool)
         sd, step_sd = np.full(n, np.nan), np.full(n-1, np.nan)
